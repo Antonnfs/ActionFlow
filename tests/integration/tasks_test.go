@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"actionflow/internal/task"
 )
@@ -73,6 +74,7 @@ func TestTenantIsolation(t *testing.T) {
 	}
 	expectStatus(t, a.call(t, "GET", path, "", ""), http.StatusUnauthorized)
 	expectStatus(t, a.call(t, "GET", "/v1/tasks", "", ""), http.StatusUnauthorized)
+	expectStatus(t, a.call(t, "GET", "/v1/tasks", "00000000-0000-0000-0000-000000000000", ""), http.StatusBadRequest)
 
 	after := a.call(t, "GET", path, owner, "")
 	expectStatus(t, after, http.StatusOK)
@@ -167,9 +169,9 @@ func TestConcurrentUpdatesSameVersion(t *testing.T) {
 	path := "/v1/tasks/" + created.ID
 
 	const writers = 12
-	statuses := runConcurrently(writers, func(i int) int {
-		return a.call(t, "PATCH", path, ws, `{"title":"writer `+itoa(i)+`"}`, "If-Match", `"1"`).status
-	})
+	statuses := statusesOf(runConcurrently(t, writers, func(i int) (response, error) {
+		return a.do("PATCH", path, ws, `{"title":"writer `+itoa(i)+`"}`, "If-Match", `"1"`)
+	}))
 	if ok, stale := count(statuses, 200), count(statuses, 412); ok != 1 || stale != writers-1 {
 		t.Fatalf("want 1x200 and %dx412, got %v", writers-1, statuses)
 	}
@@ -191,6 +193,9 @@ func TestIdempotentCreate(t *testing.T) {
 	expectStatus(t, first, http.StatusCreated)
 	replay := a.call(t, "POST", "/v1/tasks", ws, equivalent, "Idempotency-Key", "key-1")
 	assertSameResponse(t, first, replay)
+	if first.header.Get("Idempotent-Replayed") != "" || replay.header.Get("Idempotent-Replayed") != "true" {
+		t.Fatalf("Idempotent-Replayed: original %q, replay %q", first.header.Get("Idempotent-Replayed"), replay.header.Get("Idempotent-Replayed"))
+	}
 
 	conflict := a.call(t, "POST", "/v1/tasks", ws, `{"title":"Something else"}`, "Idempotency-Key", "key-1")
 	expectStatus(t, conflict, http.StatusConflict)
@@ -217,6 +222,9 @@ func TestIdempotentCreate(t *testing.T) {
 		t.Fatalf("replay after delete must not recreate the task, found %d", n)
 	}
 
+	// Non-ASCII bytes (legal HTTP obs-text) used to reach PostgreSQL and fail with 500.
+	expectStatus(t, a.call(t, "POST", "/v1/tasks", ws, `{"title":"x"}`, "Idempotency-Key", "k\xff"), http.StatusBadRequest)
+
 	// Without a key, identical requests create distinct tasks.
 	x, y := a.create(t, ws, `{"title":"no key"}`), a.create(t, ws, `{"title":"no key"}`)
 	if x.ID == y.ID {
@@ -228,10 +236,8 @@ func TestConcurrentIdempotentCreate(t *testing.T) {
 	a := startApp(t)
 	ws := newWorkspace(t)
 	const clients = 12
-	responses := make([]response, clients)
-	runConcurrently(clients, func(i int) int {
-		responses[i] = a.call(t, "POST", "/v1/tasks", ws, `{"title":"once"}`, "Idempotency-Key", "concurrent-key")
-		return responses[i].status
+	responses := runConcurrently(t, clients, func(int) (response, error) {
+		return a.do("POST", "/v1/tasks", ws, `{"title":"once"}`, "Idempotency-Key", "concurrent-key")
 	})
 	for i := range responses {
 		expectStatus(t, responses[i], http.StatusCreated)
@@ -259,9 +265,7 @@ func TestIdempotencyRollbackLeavesNoReservation(t *testing.T) {
 		Version: 1, CreatedAt: now, UpdatedAt: now,
 	}
 	_, err := a.store.CreateIdempotent(context.Background(), invalid, task.OperationCreate, "rollback-key", []byte("hash"))
-	if err == nil || errors.Is(err, task.ErrIdempotencyConflict) {
-		t.Fatalf("expected insert failure, got %v", err)
-	}
+	expectCheckViolation(t, err)
 	if n := countRows(t, a.pool, "SELECT count(*) FROM idempotency_keys WHERE workspace_id = $1", wsID); n != 0 {
 		t.Fatalf("orphan reservation left behind: %d rows", n)
 	}
@@ -291,9 +295,89 @@ func TestDatabaseConstraints(t *testing.T) {
 		tk := valid
 		tk.ID = uuid.New()
 		mutate(&tk)
-		if err := a.store.Create(context.Background(), tk); err == nil {
-			t.Errorf("%s: database accepted an invalid row", name)
+		t.Run(name, func(t *testing.T) {
+			expectCheckViolation(t, a.store.Create(context.Background(), tk))
+		})
+	}
+}
+
+const sqlstateCheckViolation = "23514"
+
+// expectCheckViolation asserts err is a PostgreSQL check_violation (23514),
+// not an unrelated failure such as a connection or syntax error.
+func expectCheckViolation(t *testing.T, err error) {
+	t.Helper()
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != sqlstateCheckViolation {
+		t.Fatalf("want PostgreSQL check_violation (23514), got %v", err)
+	}
+}
+
+// TestConcurrentDeleteAndPatchSameVersion races a DELETE against a PATCH
+// holding the same ETag: exactly one succeeds. If DELETE wins the PATCH sees
+// no task (404); if PATCH wins the DELETE's version is stale (412).
+func TestConcurrentDeleteAndPatchSameVersion(t *testing.T) {
+	a := startApp(t)
+	ws := newWorkspace(t)
+	const rounds = 10
+	outcomes := map[string]int{}
+	for round := 0; round < rounds; round++ {
+		path := "/v1/tasks/" + a.create(t, ws, `{"title":"contested"}`).ID
+		rs := runConcurrently(t, 2, func(i int) (response, error) {
+			if i == 0 {
+				return a.do("DELETE", path, ws, "", "If-Match", `"1"`)
+			}
+			return a.do("PATCH", path, ws, `{"title":"edited"}`, "If-Match", `"1"`)
+		})
+		del, patch := rs[0].status, rs[1].status
+		after := a.call(t, "GET", path, ws, "")
+		switch {
+		case del == http.StatusNoContent && patch == http.StatusNotFound:
+			outcomes["delete won"]++
+			expectStatus(t, after, http.StatusNotFound)
+		case patch == http.StatusOK && del == http.StatusPreconditionFailed:
+			outcomes["patch won"]++
+			expectStatus(t, after, http.StatusOK)
+			if tj := after.task(t); tj.Version != 2 || tj.Title != "edited" {
+				t.Fatalf("round %d: unexpected task after winning patch: %+v", round, tj)
+			}
+		default:
+			t.Fatalf("round %d: DELETE %d, PATCH %d; want exactly one success (bodies %s | %s)",
+				round, del, patch, rs[0].body, rs[1].body)
 		}
+	}
+	t.Logf("outcomes over %d rounds: %v", rounds, outcomes)
+}
+
+// TestConcurrentIdempotentCreateDifferentPayloads sends one key with
+// different payloads at once: exactly one request creates the task, every
+// other one is a 409 conflict, and only one task row exists.
+func TestConcurrentIdempotentCreateDifferentPayloads(t *testing.T) {
+	a := startApp(t)
+	ws := newWorkspace(t)
+	const clients = 12
+	rs := runConcurrently(t, clients, func(i int) (response, error) {
+		return a.do("POST", "/v1/tasks", ws, `{"title":"payload `+itoa(i)+`"}`, "Idempotency-Key", "contested-key")
+	})
+	statuses := statusesOf(rs)
+	if created, conflicts := count(statuses, http.StatusCreated), count(statuses, http.StatusConflict); created != 1 || conflicts != clients-1 {
+		t.Fatalf("want 1x201 and %dx409, got %v", clients-1, statuses)
+	}
+	var winner taskJSON
+	for _, r := range rs {
+		if r.status == http.StatusCreated {
+			winner = r.task(t)
+		}
+	}
+	if n := countRows(t, a.pool, "SELECT count(*) FROM tasks WHERE workspace_id = $1", ws); n != 1 {
+		t.Fatalf("tasks created = %d, want exactly 1", n)
+	}
+	if n := countRows(t, a.pool, "SELECT count(*) FROM tasks WHERE workspace_id = $1 AND id = $2 AND title = $3",
+		ws, winner.ID, winner.Title); n != 1 {
+		t.Fatalf("stored task does not match the 201 response %+v", winner)
+	}
+	if n := countRows(t, a.pool, "SELECT count(*) FROM idempotency_keys WHERE workspace_id = $1", ws); n != 1 {
+		t.Fatalf("idempotency records = %d, want 1", n)
 	}
 }
 
@@ -310,9 +394,13 @@ func assertSameResponse(t *testing.T, want, got response) {
 	}
 }
 
-// runConcurrently starts n goroutines that block on a shared barrier, then run fn.
-func runConcurrently(n int, fn func(i int) int) []int {
-	results := make([]int, n)
+// runConcurrently starts n goroutines that block on a shared barrier, then
+// run fn. Workers never touch t; transport errors are collected and reported
+// here, on the test goroutine.
+func runConcurrently(t *testing.T, n int, fn func(i int) (response, error)) []response {
+	t.Helper()
+	results := make([]response, n)
+	errs := make([]error, n)
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for i := 0; i < n; i++ {
@@ -320,10 +408,21 @@ func runConcurrently(n int, fn func(i int) int) []int {
 		go func() {
 			defer wg.Done()
 			<-start
-			results[i] = fn(i)
+			results[i], errs[i] = fn(i)
 		}()
 	}
 	close(start)
 	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatalf("concurrent requests failed: %v", err)
+	}
 	return results
+}
+
+func statusesOf(rs []response) []int {
+	out := make([]int, len(rs))
+	for i, r := range rs {
+		out[i] = r.status
+	}
+	return out
 }

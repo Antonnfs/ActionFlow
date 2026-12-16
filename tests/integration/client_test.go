@@ -4,6 +4,7 @@ package integration
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -48,16 +49,27 @@ type listJSON struct {
 	HasMore bool       `json:"has_more"`
 }
 
-// call performs a request as workspace ws. Extra headers come in name/value pairs.
+// call performs a request as workspace ws and fails the test on transport
+// errors. Extra headers come in name/value pairs. Use only on the test goroutine.
 func (a *app) call(t *testing.T, method, path, ws, body string, headers ...string) response {
 	t.Helper()
+	r, err := a.do(method, path, ws, body, headers...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// do is call without *testing.T, safe to use from worker goroutines (which
+// must not call t.Fatal); the caller reports errors on the test goroutine.
+func (a *app) do(method, path, ws, body string, headers ...string) (response, error) {
 	var rdr io.Reader
 	if body != "" {
 		rdr = strings.NewReader(body)
 	}
 	req, err := http.NewRequest(method, a.server.URL+path, rdr)
 	if err != nil {
-		t.Fatal(err)
+		return response{}, fmt.Errorf("%s %s: %w", method, path, err)
 	}
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
@@ -70,14 +82,14 @@ func (a *app) call(t *testing.T, method, path, ws, body string, headers ...strin
 	}
 	resp, err := a.server.Client().Do(req)
 	if err != nil {
-		t.Fatalf("%s %s: %v", method, path, err)
+		return response{}, fmt.Errorf("%s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(resp.Body)
 	if err != nil {
-		t.Fatal(err)
+		return response{}, fmt.Errorf("%s %s: read body: %w", method, path, err)
 	}
-	return response{status: resp.StatusCode, header: resp.Header, body: b}
+	return response{status: resp.StatusCode, header: resp.Header, body: b}, nil
 }
 
 func (a *app) create(t *testing.T, ws, body string, headers ...string) taskJSON {
