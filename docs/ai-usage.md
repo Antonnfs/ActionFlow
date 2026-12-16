@@ -187,6 +187,75 @@ commits, no Docker Compose commands); secure defaults; truthful reporting.
 rows (data-protection decision); tracing; authentication for `/metrics`; CI has not
 run on this branch.
 
+## 6. End-to-end tests (2026-12-17)
+
+**Task (developer):** add and run a black-box E2E suite against the real deployed
+artifact (Docker image, Compose `migrate` service, `serve` configured only by
+environment, real ports and PostgreSQL) on branch `feat/p2`; working tree only (no
+commits); never touch the running `actionflow` Compose project; synthetic data only;
+report doc/behaviour mismatches instead of bending tests; no production-code changes.
+
+**Implemented**
+- `tests/e2e/` (build tag `e2e`, standard `testing` plus pgx and google/uuid, no
+  `internal/...` imports): 10 top-level tests with 43 subtests (53 results).
+  Configured by `E2E_BASE_URL` (required: the package exits with `FAIL` without it),
+  `E2E_METRICS_URL`, `E2E_DATABASE_URL`, `E2E_COMPOSE_PROJECT` (tests needing an unset
+  one skip with a message). Tests run sequentially, so metric deltas are asserted
+  exactly; every test uses random workspaces whose rows are deleted afterwards.
+- Scenarios: startup (migrate container exited 0 and finished before `api` started;
+  applied goose versions equal the repository's migration files; tables present),
+  health, `X-Request-ID` echo/generation, `Cache-Control: no-store`
+  (`TestStartupAndHealth`); AI lifecycle with replay of a semantically equal payload
+  (whitespace, padded title, explicit default priority, null assignee, another UTC
+  offset), key conflict, ETag/If-Match updates, 412, invalid transitions, terminal
+  edits, delete, replay after delete, and its six outbox events with field-name-only
+  payloads (`TestAIActionItemLifecycle`, `/outbox`); manual flow (`TestManualTaskFlow`);
+  29 problem+json cases plus 422 pointers (`TestErrorContract`); tenant isolation and
+  a foreign cursor (`TestTenantIsolation`); offset and cursor walks
+  (`TestPagination`); 12 parallel PATCHes / keyed creates
+  (`TestConcurrentPatchesWithSameETag`, `TestConcurrentKeyedCreates`); metric deltas
+  and port separation (`TestMetrics`); SIGTERM stop/start of the `api` container
+  (`TestRestartPersistenceAndGracefulShutdown`).
+- `scripts/e2e.sh` + `make e2e`: checks its ports are free, `docker compose -p
+  actionflow-e2e up -d --build --pull missing --wait db api` on ports 18080 / 19090 /
+  15433, bounded readiness wait, `go test -count=1 -race -v -tags=e2e`, the demo as a
+  smoke check (asserts 201/409/412/404/204 lines), `api`/`migrate` logs on failure,
+  and `down -v --remove-orphans` of that project only, from an `EXIT` trap.
+  `make vet` also vets `-tags=e2e`. CI: new `e2e` job running `make e2e`; the
+  existing `test` job is unchanged.
+
+**Verified (local, macOS arm64, Docker Compose v2.31, Go 1.26.5)**
+- First `make e2e`: 9 of 10 top-level tests passed; `TestErrorContract/422 field
+  pointers` failed (see findings). The failure path worked as intended: logs were
+  dumped and the project removed (28 s wall time, image build cached).
+- After adjusting that test: `make e2e` passed, 53/53 results, 0 skipped or failed; `go test`
+  8.2 s (the restart test 6.7 s, dominated by the 5 s drain), 20 s wall time including
+  the cached image build, start-up, demo and teardown. The restart test observed
+  readiness 503 with liveness 200 during the drain, `exited 0` without OOM, the
+  `draining` → `shutting down` → `stopped` log sequence and an identical task body and
+  ETag after `start`.
+- Without `E2E_BASE_URL` the suite prints `FAIL: e2e tests require E2E_BASE_URL` and
+  fails. `gofmt -l .` empty; `go vet ./...`, `-tags=integration` and `-tags=e2e`
+  clean; `go test -race -count=1 ./...` pass. Afterwards `docker compose -p
+  actionflow-e2e ps -a` was empty and the `actionflow` containers kept running.
+
+**Findings**
+- No bug found; no production code changed. Documented behaviour matched for every
+  asserted case.
+- Observation (not documented either way): 422 field errors come in two rounds.
+  Value-format errors (UUID, enum, timestamp) are reported together, but the title
+  rule is only checked once those pass, so a body with a blank title *and* a bad
+  enum returns no `/title` pointer. The test initially assumed one combined list; it
+  now checks the two rounds separately. Whether to merge them is the developer's
+  decision.
+- `docker compose start api` also re-runs the one-shot `migrate` service (its
+  `depends_on` condition); the second run logged `migrations up to date`.
+
+**Deferred / not done:** the CI `e2e` job has not run on GitHub yet; the stack's built
+images (`actionflow-e2e-api`, `actionflow-e2e-migrate`) are kept for layer reuse and
+not removed by `down -v`; no mutation testing of the E2E suite itself; readiness with
+the database stopped is not exercised at E2E level (covered by unit tests).
+
 ## Human review
 
 - Plan decisions were approved by the developer (section 1).
@@ -200,3 +269,5 @@ run on this branch.
   developer was involved.
 - The P2 work (section 5) had not been reviewed by the developer when this entry was
   written.
+- The end-to-end tests (section 6) had not been reviewed by the developer when that
+  entry was written.

@@ -235,7 +235,8 @@ empty list) and missing identity (401), deletes, and replays after deletion.
 make test               # domain + httptest transport + config tests, with -race; no Docker
 make test-integration   # starts the Compose DB, creates actionflow_test, runs real-PostgreSQL tests
 make test-integration-run  # same tests against an existing TEST_DATABASE_URL (no Docker; used by CI)
-make check              # fmt-check, vet, test, build, test-integration (what CI runs)
+make check              # fmt-check, vet, test, build, test-integration
+make e2e                # black-box tests against the Docker image in an isolated Compose stack
 ```
 
 Integration tests (`-tags=integration`) fail — not skip — when `TEST_DATABASE_URL`
@@ -262,6 +263,37 @@ conflict/replay counters, `/metrics` not served on the API port), the metrics pa
 statistics) and configuration. Readiness with an unreachable database and while
 draining is tested without Docker. Coverage has not been measured.
 
+### End-to-end tests
+
+`make e2e` (`scripts/e2e.sh`, needs Docker with Compose v2, Go, `curl`) tests the real
+deployed artifact as a black box: it builds the image from the `Dockerfile`, starts
+`db` and `api` in a **separate Compose project `actionflow-e2e`** (its own volume and
+host ports: API `18080`, metrics `19090`, PostgreSQL `15433`, all on 127.0.0.1; the
+migrations are applied by the `migrate` service first), waits for `/health/ready`,
+runs `go test -race -tags=e2e ./tests/e2e/...` over the network, runs
+`scripts/demo.sh` against it as a smoke check, prints the `api`/`migrate` logs on
+failure and always removes its own project with `docker compose -p actionflow-e2e
+down -v`. It never touches the default `actionflow` project, and it stops early if
+one of its ports is taken (override with `E2E_API_PORT`, `E2E_METRICS_PORT`,
+`E2E_DB_PORT`, `E2E_PROJECT`). Images already present locally are not pulled again.
+
+The tests (`tests/e2e`, build tag `e2e`, no imports of `internal/...`) read
+`E2E_BASE_URL` (required; they fail without it), `E2E_METRICS_URL`,
+`E2E_DATABASE_URL` (read-only outbox/schema checks and cleanup of the tests' own
+workspaces) and `E2E_COMPOSE_PROJECT` (restart test); tests needing an unset variable
+are skipped with a message. They cover startup (migrate exited 0 before `api`
+started, all migrations applied), health, `X-Request-ID` and `Cache-Control`; the AI
+action-item lifecycle (keyed create, semantically equal replay, key conflict, ETag
+updates, stale/invalid-transition rejections, terminal edits, delete, replay after
+delete) and the outbox events it leaves; a manual task flow (null clearing, omitted
+fields kept, `due_at` normalised); the problem+json error contract (401, 400, 404,
+405 + `Allow`, 412, 413, 415, 422 pointers, 428); tenant isolation including a
+foreign cursor; offset and cursor pagination; concurrent PATCHes with one ETag and
+concurrent same-key creates; metric deltas on the separate metrics port; and a
+SIGTERM stop/start of the `api` container (readiness 503 while draining, clean exit
+0 with the `draining` → `shutting down` → `stopped` log sequence, task unchanged
+afterwards).
+
 ## Layout
 
 ```
@@ -273,8 +305,10 @@ internal/metrics/     Prometheus registry, HTTP/outcome instruments, DB pool col
 internal/config/      environment configuration
 migrations/           versioned SQL (embedded)
 tests/integration/    real-PostgreSQL API tests
+tests/e2e/            black-box tests against the Compose stack (`make e2e`)
 api/openapi.yaml      OpenAPI 3.1 contract
 scripts/demo.sh       demo walkthrough
+scripts/e2e.sh        e2e runner (isolated Compose project, always torn down)
 ```
 
 ## Limitations
@@ -295,4 +329,5 @@ scripts/demo.sh       demo walkthrough
 - No distributed tracing. `/metrics` is unauthenticated (private network only).
 - CI (GitHub Actions) runs format check, vet, unit/transport tests, build, integration
   tests against a PostgreSQL service container and a Docker build; it passes on `main`
-  and PR #1. The actions are pinned by version tag, not commit SHA.
+  and PR #1. A separate `e2e` job runs `make e2e` on `ubuntu-latest`; it has only been
+  run locally so far, not on GitHub. The actions are pinned by version tag, not commit SHA.
