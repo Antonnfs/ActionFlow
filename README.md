@@ -193,4 +193,6 @@ scripts/demo.sh       demo walkthrough
   index on `idempotency_keys.created_at` exists for a future TTL job, but the retention
   period and erasure of snapshots are a decision for the data-protection owner.
 - No outbox/events, metrics or tracing (P2, not implemented).
-- CI workflow is written but has not been run on a CI provider yet.
+- CI (GitHub Actions) runs format check, vet, unit/transport tests, build, integration
+  tests against a PostgreSQL service container and a Docker build; it passes on `main`
+  and PR #1. The actions are pinned by version tag, not commit SHA.

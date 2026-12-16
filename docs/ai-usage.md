@@ -66,6 +66,7 @@ Slices (each committed locally after fmt/vet/build/tests):
   returned the task; SIGTERM logged graceful shutdown; `serve` without `DEV_AUTH=true`
   refused to start.
 - Not verified: the GitHub Actions workflow (no remote/CI run); test coverage (not measured).
+  (CI ran later; see section 4.)
 
 ## 3. Review-fix pass (2026-12-16)
 
@@ -107,7 +108,21 @@ retention/erasure (GDPR); UUIDv4 vs v7; control characters in titles; trusting c
 `X-Request-ID`; `DEV_AUTH` defaulting to true in Compose; API healthcheck on a
 distroless image; an `updated_at >= created_at` CHECK; readiness under pool exhaustion.
 
+## 4. Publication and CI (2026-12-17)
+
+- At the developer's request, commit author/committer in this repository was rewritten
+  to the developer's chosen identity (repo-local git config); file contents unchanged.
+- Pushed to a private GitHub repository; PR #1 opened from `fix/review-findings`.
+- First GitHub Actions runs (push to `main`, and PR #1) passed every step: format
+  check, vet, unit/transport tests, build, integration tests against a PostgreSQL 18.7
+  service container, Docker build.
+
 ## Human review
 
-Plan decisions were approved by the developer (section 1). No human code review has
-been recorded yet.
+- Plan decisions were approved by the developer (section 1).
+- The developer requested an AI code review of the whole repository, received the
+  findings, decided which to fix and which to leave as open decisions, had a separate
+  AI agent apply the fixes, requested a second AI review of that pass, and approved
+  committing and publishing the result as PR #1.
+- The code review itself was performed by AI. An independent human code review of
+  PR #1 has not been recorded yet; record it here when it happens.

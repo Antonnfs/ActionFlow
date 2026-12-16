@@ -52,4 +52,5 @@ consumers. No event on replay or failed mutation. Not implemented.
 **AI usage.** Built with Claude Code (Claude Opus 5.5) from SPEC.md: it proposed the
 plan and decisions (approved by the developer), wrote the code, tests and docs, ran
 fmt/vet/tests/build, the demo and mutation checks, and fixed AI code-review findings. Details and corrections are
-in [ai-usage.md](ai-usage.md). Human code review has not yet been recorded.
+in [ai-usage.md](ai-usage.md). The developer directed the AI review and fix pass;
+independent human code review (PR #1) is pending. CI passes on GitHub Actions.
