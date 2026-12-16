@@ -10,18 +10,19 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"actionflow/internal/task"
 )
 
 const (
-	defaultLimit         = 20
-	maxLimit             = 100
-	maxOffset            = 10000
 	maxIdempotencyKey    = 128
 	readinessTimeout     = 2 * time.Second
 	idempotencyKeyHeader = "Idempotency-Key"
+	// replayedHeader is set to "true" only on responses that replay an
+	// earlier keyed create, so clients and proxies can observe replays.
+	replayedHeader = "Idempotent-Replayed"
 )
 
 // Pinger checks database connectivity for readiness.
@@ -31,14 +32,25 @@ type Pinger interface {
 
 // API holds the HTTP handlers and their dependencies.
 type API struct {
-	svc  *task.Service
-	auth Authenticator
-	db   Pinger
-	log  *slog.Logger
+	svc      *task.Service
+	auth     Authenticator
+	db       Pinger
+	log      *slog.Logger
+	draining atomic.Bool
 }
 
+// Handler is the complete HTTP handler including middleware.
+type Handler struct {
+	http.Handler
+	api *API
+}
+
+// StartDraining makes readiness report 503 from now on so load balancers stop
+// routing new requests before the server shuts down. Liveness is unaffected.
+func (h *Handler) StartDraining() { h.api.draining.Store(true) }
+
 // NewHandler builds the complete HTTP handler including middleware.
-func NewHandler(svc *task.Service, auth Authenticator, db Pinger, log *slog.Logger) http.Handler {
+func NewHandler(svc *task.Service, auth Authenticator, db Pinger, log *slog.Logger) *Handler {
 	a := &API{svc: svc, auth: auth, db: db, log: log}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", a.live)
@@ -55,7 +67,7 @@ func NewHandler(svc *task.Service, auth Authenticator, db Pinger, log *slog.Logg
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, newProblem(http.StatusNotFound, "not-found", "resource not found"))
 	})
-	return withObservability(log, mux)
+	return &Handler{Handler: withObservability(log, mux), api: a}
 }
 
 func methodNotAllowed(allow string) http.HandlerFunc {
@@ -70,6 +82,10 @@ func (a *API) live(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (a *API) ready(w http.ResponseWriter, r *http.Request) {
+	if a.draining.Load() {
+		writeProblem(w, r, newProblem(http.StatusServiceUnavailable, "not-ready", "service is shutting down"))
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), readinessTimeout)
 	defer cancel()
 	if err := a.db.Ping(ctx); err != nil {
@@ -131,6 +147,8 @@ func etag(version int) string { return `"` + strconv.Itoa(version) + `"` }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	// Responses carry tenant data; keep them out of shared and browser caches.
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
@@ -193,13 +211,18 @@ func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	t, _, err := a.svc.Create(r.Context(), workspaceFrom(r.Context()), params, key)
+	t, replayed, err := a.svc.Create(r.Context(), workspaceFrom(r.Context()), params, key)
 	if err != nil {
 		writeError(w, r, a.log, err)
 		return
 	}
 	// A replay re-renders the original snapshot, so status, Location, ETag
-	// and body equal the original response.
+	// and body equal the original response; only the replay marker is added.
+	if replayed {
+		w.Header().Set(replayedHeader, "true")
+		a.log.InfoContext(r.Context(), "idempotent replay",
+			"request_id", requestIDFrom(r.Context()), "idempotent_replay", true)
+	}
 	w.Header().Set("Location", "/v1/tasks/"+t.ID.String())
 	writeTask(w, http.StatusCreated, t)
 }
@@ -215,6 +238,13 @@ func idempotencyKey(r *http.Request) (string, *problem) {
 		return "", badRequest("Idempotency-Key must not be empty")
 	case len(values[0]) > maxIdempotencyKey:
 		return "", badRequest("Idempotency-Key must be at most 128 bytes")
+	}
+	// Visible ASCII only: rejects spaces, control characters and non-ASCII
+	// bytes (HTTP obs-text), which are not valid UTF-8 text for PostgreSQL.
+	for i := 0; i < len(values[0]); i++ {
+		if c := values[0][i]; c < 0x21 || c > 0x7e {
+			return "", badRequest("Idempotency-Key must contain only visible ASCII characters")
+		}
 	}
 	return values[0], nil
 }
@@ -263,7 +293,7 @@ func (a *API) listTasks(w http.ResponseWriter, r *http.Request) {
 }
 
 func parseListQuery(q url.Values) (task.ListFilter, *problem) {
-	f := task.ListFilter{Limit: defaultLimit}
+	f := task.ListFilter{Limit: task.DefaultListLimit}
 	for name, values := range q {
 		if !listParams[name] {
 			return f, badRequest("unknown query parameter " + strconv.Quote(name))
@@ -293,7 +323,7 @@ func parseListQuery(q url.Values) (task.ListFilter, *problem) {
 		}
 		id, valid := parseUUID(v[0])
 		if !valid {
-			return f, badRequest(name + " must be a UUID")
+			return f, badRequest(name + " must be a non-nil UUID")
 		}
 		if name == "meeting_id" {
 			f.MeetingID = &id
@@ -303,15 +333,15 @@ func parseListQuery(q url.Values) (task.ListFilter, *problem) {
 	}
 	if v, ok := q["limit"]; ok {
 		n, err := strconv.Atoi(v[0])
-		if err != nil || n < 1 || n > maxLimit {
-			return f, badRequest("limit must be an integer between 1 and 100")
+		if err != nil || n < 1 || n > task.MaxListLimit {
+			return f, badRequest("limit must be an integer between 1 and " + strconv.Itoa(task.MaxListLimit))
 		}
 		f.Limit = n
 	}
 	if v, ok := q["offset"]; ok {
 		n, err := strconv.Atoi(v[0])
-		if err != nil || n < 0 || n > maxOffset {
-			return f, badRequest("offset must be an integer between 0 and 10000")
+		if err != nil || n < 0 || n > task.MaxListOffset {
+			return f, badRequest("offset must be an integer between 0 and " + strconv.Itoa(task.MaxListOffset))
 		}
 		f.Offset = n
 	}

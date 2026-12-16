@@ -26,6 +26,9 @@ import (
 const (
 	dbQueryTimeout  = 5 * time.Second
 	shutdownTimeout = 15 * time.Second
+	// drainDelay is how long readiness reports 503 before the listener stops,
+	// giving load balancers time to stop routing new requests here.
+	drainDelay = 5 * time.Second
 )
 
 func main() {
@@ -40,7 +43,7 @@ func main() {
 	var err error
 	switch os.Args[1] {
 	case "serve":
-		err = serve(ctx, log)
+		err = serve(ctx, stop, log)
 	case "migrate":
 		err = migrate(ctx, log)
 	default:
@@ -61,7 +64,7 @@ func migrate(ctx context.Context, log *slog.Logger) error {
 	return postgres.Migrate(ctx, cfg.DatabaseURL, log)
 }
 
-func serve(ctx context.Context, log *slog.Logger) error {
+func serve(ctx context.Context, stop context.CancelFunc, log *slog.Logger) error {
 	cfg, err := config.Load(true)
 	if err != nil {
 		return err
@@ -100,6 +103,12 @@ func serve(ctx context.Context, log *slog.Logger) error {
 		return fmt.Errorf("http server: %w", err)
 	case <-ctx.Done():
 	}
+
+	// Restore default signal handling: a second SIGINT/SIGTERM exits immediately.
+	stop()
+	log.Info("draining", "delay", drainDelay.String())
+	handler.StartDraining()
+	time.Sleep(drainDelay)
 
 	log.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)

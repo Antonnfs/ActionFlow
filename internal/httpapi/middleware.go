@@ -39,6 +39,9 @@ func (s *statusRecorder) Write(b []byte) (int, error) {
 	return s.ResponseWriter.Write(b)
 }
 
+// Unwrap exposes the underlying writer to http.ResponseController.
+func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
 // withObservability assigns a request ID, recovers panics and writes one
 // structured log line per request. It never logs bodies, task content,
 // query strings or credentials.
