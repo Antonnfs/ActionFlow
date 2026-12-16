@@ -124,5 +124,7 @@ distroless image; an `updated_at >= created_at` CHECK; readiness under pool exha
   findings, decided which to fix and which to leave as open decisions, had a separate
   AI agent apply the fixes, requested a second AI review of that pass, and approved
   committing and publishing the result as PR #1.
-- The code review itself was performed by AI. An independent human code review of
-  PR #1 has not been recorded yet; record it here when it happens.
+- On 2026-12-17 the developer reviewed PR #1 and approved it for merge into `main`.
+  GitHub does not allow an author to approve their own PR, so the approval is recorded
+  as a PR comment rather than a formal GitHub review. No reviewer other than the
+  developer was involved.
