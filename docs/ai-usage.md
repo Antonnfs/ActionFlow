@@ -66,6 +66,43 @@ Slices (each committed locally after fmt/vet/build/tests):
   refused to start.
 - Not verified: the GitHub Actions workflow (no remote/CI run); test coverage (not measured).
 
+## 3. Review-fix pass (2026-12-16)
+
+**Task (developer):** resolve a list of AI code-review findings (bugs reproduced
+against PostgreSQL, design, tests, cleanups); leave product/data-protection
+decisions open; no commits.
+
+**Changed**
+- Bugs: `Idempotency-Key` limited to visible ASCII (a non-UTF-8 key used to reach
+  PostgreSQL and return 500; now 400). Duplicate JSON fields rejected with 400,
+  compared case-folded like `encoding/json`; `optionalString` also resets per call.
+  Nil UUID rejected for workspace, path IDs, filters (400) and body fields (422).
+- Design: exported `ErrMissingIdentity`/`ErrInvalidIdentity`; replays send
+  `Idempotent-Replayed: true` and log `idempotent_replay=true`; migration 00002 adds
+  an assignee list index and an `idempotency_keys(created_at)` index; unknown-field
+  detection falls back to a generic 400 message; list bounds moved to `task`
+  constants and validated by the service; on SIGTERM readiness returns 503 for a 5s
+  drain before `Shutdown` (Compose `stop_grace_period: 25s`).
+- Tests: worker goroutines no longer call `t.Fatal`; constraint tests assert SQLSTATE
+  23514; new integration tests for DELETE-vs-PATCH races and same-key/different-payload
+  races; `task.Service` unit tests with a fake store; transport tests for each fix.
+- Cleanups: no double normalisation/validation in the service; `statusRecorder.Unwrap`;
+  `Cache-Control: no-store`; Makefile `test-integration-run` used by CI.
+
+**Verified (local):** `gofmt -l` clean; `go vet` (both tag sets) clean;
+`go test -race ./...` pass; `go build` ok; integration suite (10 tests) pass against
+PostgreSQL 18.7 on port 5433 (run directly, Compose stack untouched). Mutation check:
+disabling the key-charset check made the integration test fail with 500. A locally
+built binary returned ready 503 / live 200 after SIGTERM and then exited.
+
+**Deferred / not done:** `.env.example` again blocked by the local permission
+settings (not worked around). CI actions still use version tags, not SHAs (no SHA was
+verified). Left for human decision: snapshot-based replay instead of the stored
+original response (SPEC §7 deviation) and its missing schema version; idempotency
+retention/erasure (GDPR); UUIDv4 vs v7; control characters in titles; trusting client
+`X-Request-ID`; `DEV_AUTH` defaulting to true in Compose; API healthcheck on a
+distroless image; an `updated_at >= created_at` CHECK; readiness under pool exhaustion.
+
 ## Human review
 
 Plan decisions were approved by the developer (section 1). No human code review has
