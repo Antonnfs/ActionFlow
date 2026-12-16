@@ -49,6 +49,7 @@ Slices (each committed locally after fmt/vet/build/tests):
 - A local PostgreSQL already used port 5432 → Compose publishes the DB on 5433.
 - Writing `.env.example` was denied by the local permission settings; it was not
   worked around. Variables are documented in README and compose.yaml has defaults.
+  (Added later; see section 3.)
 - A shell heredoc was blocked by a safety check; files were written with the editor
   tool instead.
 - JSON output escaped `>` as `\u003e`; disabled HTML escaping.
@@ -95,8 +96,11 @@ PostgreSQL 18.7 on port 5433 (run directly, Compose stack untouched). Mutation c
 disabling the key-charset check made the integration test fail with 500. A locally
 built binary returned ready 503 / live 200 after SIGTERM and then exited.
 
-**Deferred / not done:** `.env.example` again blocked by the local permission
-settings (not worked around). CI actions still use version tags, not SHAs (no SHA was
+**`.env.example`:** writing it was again blocked by the local permission settings.
+At the developer's request the AI wrote the same content as `env.example`; the
+developer renamed it to `.env.example` and committed it.
+
+**Deferred / not done:** CI actions still use version tags, not SHAs (no SHA was
 verified). Left for human decision: snapshot-based replay instead of the stored
 original response (SPEC §7 deviation) and its missing schema version; idempotency
 retention/erasure (GDPR); UUIDv4 vs v7; control characters in titles; trusting client

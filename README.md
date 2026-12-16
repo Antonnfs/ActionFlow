@@ -47,7 +47,8 @@ advisory lock serialises concurrent runners. Run it manually with `make migrate`
 
 Compose also reads `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `DB_PORT` and
 `API_PORT` from the shell or a local `.env` file. The defaults are local-only
-development values, not secrets.
+development values, not secrets. To override them, start from the template:
+`cp .env.example .env` (`.env` is git-ignored).
 
 Fixed operational bounds: HTTP read-header 5s / read 10s / write 15s / idle 60s,
 16 KiB headers, 64 KiB bodies, 5s per database call, 2s readiness ping. On
