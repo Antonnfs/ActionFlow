@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ActionFlow — Meeting Action Items API
-  version: 1.0.0
+  version: 1.1.0
   description: |
     Workspace-scoped CRUD for meeting action items.
 
@@ -24,7 +24,12 @@ info:
     rejected with 400 (field names match case-insensitively, so `title` and
     `TITLE` are duplicates). UUIDs must be canonical and not the nil UUID.
 
+    **Pagination:** offset or opaque cursor (`next_cursor`); see `listTasks`.
+
     **Caching:** JSON and problem responses send `Cache-Control: no-store`.
+
+    Prometheus metrics are served on a separate listener (`METRICS_ADDR`), not
+    on this API, and are therefore not part of this contract.
 servers:
   - url: http://localhost:8080
 tags:
@@ -72,9 +77,24 @@ paths:
       tags: [tasks]
       summary: List tasks
       description: |
-        Ordered by `created_at DESC, id DESC`. Offset pagination can skip or
-        repeat items when tasks are created or deleted between page requests.
-        Unknown or repeated query parameters are rejected with 400.
+        Ordered by `created_at DESC, id DESC`. Unknown or repeated query
+        parameters are rejected with 400.
+
+        **Pagination.** Two modes share one response shape:
+        - *Offset mode* (`offset`, default 0): can skip or repeat items when
+          tasks are created or deleted between page requests.
+        - *Cursor mode* (`cursor`): pass the previous page's `next_cursor`
+          with the **same filters** to continue strictly after its last item.
+          Stable under concurrent inserts and deletes: no item is repeated, and
+          no item that existed during the whole walk is skipped (new tasks sort
+          before the walk's position and are not returned).
+
+        `next_cursor` is returned in both modes whenever `has_more` is true,
+        so a client can fetch the first page without `cursor` and then follow
+        `next_cursor`. Cursors are opaque; do not parse or construct them.
+        `cursor` together with `offset`, or a malformed, oversized, outdated or
+        tampered cursor, or a cursor used with different filters → 400.
+        `limit` may change between pages.
       operationId: listTasks
       parameters:
         - $ref: '#/components/parameters/WorkspaceID'
@@ -83,7 +103,11 @@ paths:
         - { name: meeting_id, in: query, description: Non-nil UUID; otherwise 400., schema: { type: string, format: uuid } }
         - { name: assignee_id, in: query, description: Non-nil UUID; otherwise 400., schema: { type: string, format: uuid } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
-        - { name: offset, in: query, schema: { type: integer, minimum: 0, maximum: 10000, default: 0 } }
+        - { name: offset, in: query, description: Offset mode only; not allowed together with cursor (400)., schema: { type: integer, minimum: 0, maximum: 10000, default: 0 } }
+        - name: cursor
+          in: query
+          description: Opaque `next_cursor` from a previous page requested with the same filters. Not allowed together with offset (400).
+          schema: { type: string, minLength: 1, maxLength: 512, pattern: '^[A-Za-z0-9_-]+$' }
       responses:
         '200':
           description: A page of tasks (empty pages are 200).
@@ -275,12 +299,15 @@ components:
     TaskList:
       type: object
       additionalProperties: false
-      required: [items, limit, offset, has_more]
+      required: [items, limit, offset, has_more, next_cursor]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/Task' } }
         limit: { type: integer }
-        offset: { type: integer }
+        offset: { type: integer, description: The requested offset; 0 in cursor mode. }
         has_more: { type: boolean }
+        next_cursor:
+          type: [string, 'null']
+          description: Opaque cursor for the next page (same filters); null when has_more is false.
 
     HealthStatus:
       type: object
@@ -316,7 +343,7 @@ components:
 
   responses:
     BadRequest:
-      description: Malformed JSON/body, unknown or duplicate field, wrong JSON type, invalid query, header or path parameter.
+      description: Malformed JSON/body, unknown or duplicate field, wrong JSON type, invalid query, header or path parameter (including an invalid cursor, a cursor used with different filters, or cursor combined with offset).
       content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
     Unauthorized:
       description: Missing workspace identity.

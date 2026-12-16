@@ -117,6 +117,76 @@ distroless image; an `updated_at >= created_at` CHECK; readiness under pool exha
   check, vet, unit/transport tests, build, integration tests against a PostgreSQL 18.7
   service container, Docker build.
 
+## 5. P2: outbox, cursor pagination, metrics (2026-12-17)
+
+**Task (developer):** implement SPEC §3 P2 on branch `feat/p2`, in order outbox →
+cursor pagination → observability → docs, each self-contained; working tree only (no
+commits, no Docker Compose commands); secure defaults; truthful reporting.
+
+**Developer decisions (given up front, not changed by the AI)**
+- Transactional outbox with *thin* events (no task content; PATCH events list the
+  submitted field names), no broker/publisher/relay and no delivery claim.
+- Cursor pagination *alongside* offset; `next_cursor` returned in both modes; cursor
+  encoding is a transport concern; filters fingerprinted into the cursor.
+- Prometheus via `github.com/prometheus/client_golang` v1.25.0 with an injected
+  registry (no global), served on a separate port (`METRICS_ADDR`), bounded labels.
+
+**Implemented**
+- Outbox: migration `00003_outbox_events.sql` (CHECKs, no FK to tasks, partial index
+  on unpublished rows); `task.Event` with constructors and payload; the `Store` port's
+  mutating methods take the event and persist it in the same transaction (plain
+  `Create` now uses a transaction; conditional update/delete roll back when no row
+  matched, keeping the 404/412 distinction).
+- Cursor: `task.Position`, `ListFilter.After`, `Page.Next`; domain rule "no offset
+  with a position"; keyset predicate in SQL; opaque base64url cursor with version and
+  filter fingerprint (max 512 bytes) in `internal/httpapi`; OpenAPI 1.1.0.
+- Metrics: `internal/metrics` (registry with Go/process collectors, HTTP counter and
+  histogram by method/route pattern/status, replay and conflict counters, a pool
+  collector fed by `pgxpool.Stat()` through a plain struct, `/metrics`-only handler);
+  `METRICS_ADDR` config; second server with the same timeouts and graceful shutdown;
+  `route` added to the request log; Compose publishes 9090 on 127.0.0.1.
+- Design choices the AI made beyond the decisions: unknown HTTP methods are folded
+  into `method="other"` (otherwise clients could create unbounded series); the
+  catch-all 404 route is labelled `unmatched`; `METRICS_ADDR` equal to `HTTP_ADDR`
+  fails startup; conflict series are pre-initialised at 0; the outbox `payload` must
+  be a JSON object (CHECK); the cursor is not signed (it holds no secret and every
+  query stays workspace-scoped).
+
+**Verified (local, macOS arm64, Go 1.26.5, PostgreSQL 18.7 on port 5433)**
+- `gofmt -l .` empty; `go vet ./...` and `go vet -tags=integration ./tests/...` clean;
+  `go build ./...` ok; `go test -race -count=1 ./...` pass (config 2, httpapi 24,
+  metrics 3, task 12 top-level tests); integration suite with `-race`: 16 top-level
+  tests pass.
+- Mutation checks (reverted afterwards): inserting the update event outside the
+  transaction made the concurrent-PATCH test see 12 `TaskUpdated` events instead of 1;
+  disabling the keyset predicate failed all four cursor integration tests (one of them
+  also exposed a cross-workspace leak caused by the `OR`).
+- `EXPLAIN` on `actionflow_test` with 200k synthetic rows inside a rolled-back
+  transaction: the keyset row comparison is an index condition on
+  `tasks_workspace_created_idx`, the status and assignee indexes (index-only scans),
+  and the meeting index (bitmap scan + small sort at that selectivity); also with a
+  generic plan using bind parameters. Priority has no dedicated index (filter on the
+  workspace index), as before.
+- A locally built binary against the test database (non-default ports): create 201,
+  `/metrics` on the API port 404, `/v1/tasks` on the metrics port 404, pool/HTTP/Go/
+  process series present, SIGTERM drained and stopped both servers. Its rows were
+  deleted afterwards.
+
+**Corrections and issues**
+- A helper written for the cursor fingerprint took an interface, which would have
+  panicked on a nil `*uuid.UUID`; it was changed to a concrete pointer before running.
+- Context7 was not used; client_golang and pgxpool APIs were checked in the Go module
+  cache source.
+- PyYAML is not installed; OpenAPI and compose.yaml were parsed with Ruby's YAML
+  library instead. `docker compose config`, `make up`, the demo script and a Docker
+  image build were not run (Compose commands were out of scope for this task).
+- `.env.example` could not be edited (permission settings); `METRICS_PORT=9090`
+  still needs to be added there.
+
+**Deferred / not done:** outbox relay/publisher and consumers; retention of outbox
+rows (data-protection decision); tracing; authentication for `/metrics`; CI has not
+run on this branch.
+
 ## Human review
 
 - Plan decisions were approved by the developer (section 1).
@@ -128,3 +198,5 @@ distroless image; an `updated_at >= created_at` CHECK; readiness under pool exha
   GitHub does not allow an author to approve their own PR, so the approval is recorded
   as a PR comment rather than a formal GitHub review. No reviewer other than the
   developer was involved.
+- The P2 work (section 5) had not been reviewed by the developer when this entry was
+  written.
