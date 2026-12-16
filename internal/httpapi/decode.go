@@ -130,7 +130,7 @@ func (fe *fieldErrors) timeField(field string, s *string) *time.Time {
 	return &t
 }
 
-// optional converts an optionalString to a nullable pointer (nil for null).
+// ptr converts a set optionalString to a nullable pointer (nil for null).
 func (o optionalString) ptr() *string {
 	if o.Null {
 		return nil

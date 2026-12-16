@@ -1,0 +1,337 @@
+openapi: 3.1.0
+info:
+  title: ActionFlow — Meeting Action Items API
+  version: 1.0.0
+  description: |
+    Workspace-scoped CRUD for meeting action items.
+
+    **Identity (prototype only):** requests identify their workspace with the
+    `X-Workspace-ID` header, accepted only when the service runs with
+    `DEV_AUTH=true`. This is INSECURE and not production authentication.
+
+    **Concurrency:** single-task responses carry a strong `ETag` holding the
+    task version (e.g. `"3"`). PATCH and DELETE require `If-Match` with that
+    value; a stale value returns 412. Every successful PATCH increments the
+    version, even if submitted values equal the current ones.
+
+    **Idempotent create:** an optional `Idempotency-Key` makes POST retry-safe.
+    A retry with the same normalized payload replays the original 201 response
+    (status, `Location`, `ETag`, body) — even if the task was later updated or
+    deleted. A different payload with the same key returns 409.
+servers:
+  - url: http://localhost:8080
+tags:
+  - name: tasks
+  - name: health
+
+paths:
+  /v1/tasks:
+    post:
+      tags: [tasks]
+      summary: Create a task
+      operationId: createTask
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Opaque key, 1–128 bytes, scoped to the workspace and the create operation.
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateTaskRequest' }
+      responses:
+        '201':
+          description: Created (or replay of the original response for a reused Idempotency-Key).
+          headers:
+            Location: { schema: { type: string }, description: '/v1/tasks/{id}' }
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Task' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '500': { $ref: '#/components/responses/Internal' }
+    get:
+      tags: [tasks]
+      summary: List tasks
+      description: |
+        Ordered by `created_at DESC, id DESC`. Offset pagination can skip or
+        repeat items when tasks are created or deleted between page requests.
+        Unknown or repeated query parameters are rejected with 400.
+      operationId: listTasks
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceID'
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/Status' } }
+        - { name: priority, in: query, schema: { $ref: '#/components/schemas/Priority' } }
+        - { name: meeting_id, in: query, schema: { type: string, format: uuid } }
+        - { name: assignee_id, in: query, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, maximum: 10000, default: 0 } }
+      responses:
+        '200':
+          description: A page of tasks (empty pages are 200).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/Internal' }
+
+  /v1/tasks/{id}:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceID'
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [tasks]
+      summary: Get a task
+      operationId: getTask
+      responses:
+        '200':
+          description: The task.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Task' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+    patch:
+      tags: [tasks]
+      summary: Partially update a task
+      description: |
+        Omitted fields are unchanged; `null` clears nullable fields and is
+        rejected (422) for title, priority and status. Empty patches are 422.
+        Status transitions: pending → in_progress | completed | cancelled;
+        in_progress → completed | cancelled; repeating the current status is
+        allowed; completed and cancelled are otherwise terminal (409).
+        Precedence: 415 → 413/400 (body) → 428/400 (If-Match) → 422 → 404 → 412 → 409.
+      operationId: updateTask
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateTaskRequest' }
+      responses:
+        '200':
+          description: Updated task.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Task' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
+        '500': { $ref: '#/components/responses/Internal' }
+    delete:
+      tags: [tasks]
+      summary: Delete a task (hard delete)
+      operationId: deleteTask
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '204': { description: Deleted. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
+        '500': { $ref: '#/components/responses/Internal' }
+
+  /health/live:
+    get:
+      tags: [health]
+      summary: Liveness (process is up; does not touch the database)
+      operationId: live
+      responses:
+        '200':
+          description: Alive.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthStatus' }
+  /health/ready:
+    get:
+      tags: [health]
+      summary: Readiness (bounded database ping)
+      operationId: ready
+      responses:
+        '200':
+          description: Ready.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthStatus' }
+        '503':
+          description: Database unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+components:
+  parameters:
+    WorkspaceID:
+      name: X-Workspace-ID
+      in: header
+      required: true
+      description: INSECURE development identity (DEV_AUTH=true only). Missing → 401; malformed → 400.
+      schema: { type: string, format: uuid }
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Exactly one strong ETag with a positive integer, e.g. `"1"`. Wildcard, weak and multiple tags → 400. Missing → 428.
+      schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+
+  headers:
+    ETag:
+      description: Strong entity tag holding the task version, e.g. `"1"`.
+      schema: { type: string }
+
+  schemas:
+    Status:
+      type: string
+      enum: [pending, in_progress, completed, cancelled]
+    Priority:
+      type: string
+      enum: [low, normal, high]
+    Source:
+      type: string
+      enum: [manual, ai]
+
+    Task:
+      type: object
+      additionalProperties: false
+      required: [id, workspace_id, meeting_id, title, description, assignee_id, status, priority, source, due_at, version, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        meeting_id: { type: [string, 'null'], format: uuid }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: [string, 'null'], maxLength: 5000 }
+        assignee_id: { type: [string, 'null'], format: uuid }
+        status: { $ref: '#/components/schemas/Status' }
+        priority: { $ref: '#/components/schemas/Priority' }
+        source: { $ref: '#/components/schemas/Source' }
+        due_at: { type: [string, 'null'], format: date-time, description: UTC, microsecond precision. }
+        version: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    CreateTaskRequest:
+      type: object
+      additionalProperties: false
+      required: [title]
+      description: Unknown fields (including id, workspace_id, status, version and timestamps) are rejected with 400.
+      properties:
+        title: { type: string, description: 'Trimmed; 1–200 Unicode code points.' }
+        description: { type: [string, 'null'], maxLength: 5000 }
+        meeting_id: { type: [string, 'null'], format: uuid, description: Required when source is ai. Immutable. }
+        assignee_id: { type: [string, 'null'], format: uuid }
+        priority: { $ref: '#/components/schemas/Priority', default: normal }
+        source: { $ref: '#/components/schemas/Source', default: manual }
+        due_at: { type: [string, 'null'], format: date-time, description: RFC 3339; past values are allowed. }
+
+    UpdateTaskRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        title: { type: string }
+        description: { type: [string, 'null'], maxLength: 5000 }
+        assignee_id: { type: [string, 'null'], format: uuid }
+        priority: { $ref: '#/components/schemas/Priority' }
+        status: { $ref: '#/components/schemas/Status' }
+        due_at: { type: [string, 'null'], format: date-time }
+
+    TaskList:
+      type: object
+      additionalProperties: false
+      required: [items, limit, offset, has_more]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Task' } }
+        limit: { type: integer }
+        offset: { type: integer }
+        has_more: { type: boolean }
+
+    HealthStatus:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok] }
+
+    Problem:
+      type: object
+      description: RFC 9457 problem details.
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          description: |
+            `urn:actionflow:problem:<slug>`; slugs: bad-request, unauthenticated,
+            not-found, method-not-allowed, invalid-transition, idempotency-key-conflict,
+            stale-version, payload-too-large, unsupported-media-type, validation-error,
+            precondition-required, not-ready, internal.
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string, description: Request path. }
+        request_id: { type: string, description: Matches the X-Request-ID response header and server logs. }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [pointer, detail]
+            properties:
+              pointer: { type: string, description: 'JSON Pointer into the request body, e.g. /title.' }
+              detail: { type: string }
+
+  responses:
+    BadRequest:
+      description: Malformed JSON/body, unknown field, wrong JSON type, invalid query, header or path parameter.
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    Unauthorized:
+      description: Missing workspace identity.
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    NotFound:
+      description: Task does not exist in the caller's workspace (also for other workspaces' tasks).
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    Conflict:
+      description: Invalid status transition, or Idempotency-Key reused with a different payload.
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    PreconditionFailed:
+      description: If-Match is stale; refetch the task and retry.
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    PayloadTooLarge:
+      description: Body exceeds 64 KiB.
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    UnsupportedMediaType:
+      description: Content-Type is not application/json.
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    ValidationError:
+      description: Well-formed request with invalid field values; see `errors`.
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    PreconditionRequired:
+      description: If-Match header missing.
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    Internal:
+      description: Unexpected error (sanitized).
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }

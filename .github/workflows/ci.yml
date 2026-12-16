@@ -1,0 +1,46 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18.7-alpine
+        env:
+          POSTGRES_USER: actionflow
+          POSTGRES_PASSWORD: actionflow
+          POSTGRES_DB: actionflow_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U actionflow -d actionflow_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgres://actionflow:actionflow@localhost:5432/actionflow_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Format check
+        run: make fmt-check
+      - name: Vet
+        run: make vet
+      - name: Unit and transport tests
+        run: make test
+      - name: Build
+        run: make build
+      - name: Integration tests
+        run: go test -race -count=1 -tags=integration ./tests/integration/...
+      - name: Docker build
+        run: docker build -t actionflow:ci .
