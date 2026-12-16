@@ -1,0 +1,52 @@
+DB_PORT ?= 5433
+TEST_DB  ?= actionflow_test
+TEST_DATABASE_URL ?= postgres://actionflow:actionflow@127.0.0.1:$(DB_PORT)/$(TEST_DB)?sslmode=disable
+
+.PHONY: up down logs migrate fmt fmt-check vet test test-integration build check demo test-db
+
+## up: build and start db, run migrations, start the API on :8080
+up:
+	docker compose up -d --build --wait db api
+
+## down: stop the stack (keeps the data volume; use `docker compose down -v` to wipe it)
+down:
+	docker compose down
+
+logs:
+	docker compose logs -f api
+
+## migrate: apply migrations via the one-shot migrate service
+migrate:
+	docker compose run --rm --build migrate
+
+fmt:
+	gofmt -w .
+
+fmt-check:
+	@out="$$(gofmt -l .)"; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+
+vet:
+	go vet ./...
+	go vet -tags=integration ./tests/...
+
+## test: unit and transport tests (no Docker required)
+test:
+	go test -race ./...
+
+## test-db: start the Compose database and ensure the test database exists
+test-db:
+	docker compose up -d --wait db
+	docker compose exec -T db sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -tAc "SELECT 1 FROM pg_database WHERE datname = '\''$(TEST_DB)'\''" | grep -q 1 || createdb -U "$$POSTGRES_USER" $(TEST_DB)'
+
+## test-integration: real PostgreSQL tests against the Compose database
+test-integration: test-db
+	TEST_DATABASE_URL='$(TEST_DATABASE_URL)' go test -race -count=1 -tags=integration ./tests/integration/...
+
+build:
+	CGO_ENABLED=0 go build -trimpath -o bin/actionflow ./cmd/api
+
+## check: everything CI runs
+check: fmt-check vet test build test-integration
+
+demo:
+	./scripts/demo.sh

@@ -1,0 +1,40 @@
+// Package config loads service configuration from the environment.
+package config
+
+import (
+	"errors"
+	"os"
+)
+
+// Config is the process configuration.
+type Config struct {
+	HTTPAddr    string
+	DatabaseURL string
+	// DevAuth enables the INSECURE X-Workspace-ID header identity adapter.
+	// It is the only identity adapter in this prototype.
+	DevAuth bool
+}
+
+// ErrNoIdentityAdapter is returned when no identity adapter is configured.
+var ErrNoIdentityAdapter = errors.New(
+	"no identity adapter configured: set DEV_AUTH=true to enable the INSECURE local header adapter")
+
+// Load reads the configuration. requireIdentity is false for commands that
+// do not serve requests (e.g. migrate).
+func Load(requireIdentity bool) (Config, error) {
+	cfg := Config{
+		HTTPAddr:    os.Getenv("HTTP_ADDR"),
+		DatabaseURL: os.Getenv("DATABASE_URL"),
+		DevAuth:     os.Getenv("DEV_AUTH") == "true",
+	}
+	if cfg.HTTPAddr == "" {
+		cfg.HTTPAddr = ":8080"
+	}
+	if cfg.DatabaseURL == "" {
+		return Config{}, errors.New("DATABASE_URL is required")
+	}
+	if requireIdentity && !cfg.DevAuth {
+		return Config{}, ErrNoIdentityAdapter
+	}
+	return cfg, nil
+}
