@@ -49,6 +49,7 @@ Slices (each committed locally after fmt/vet/build/tests):
 - A local PostgreSQL already used port 5432 → Compose publishes the DB on 5433.
 - Writing `.env.example` was denied by the local permission settings; it was not
   worked around. Variables are documented in README and compose.yaml has defaults.
+  (Added later; see section 3.)
 - A shell heredoc was blocked by a safety check; files were written with the editor
   tool instead.
 - JSON output escaped `>` as `\u003e`; disabled HTML escaping.
@@ -65,8 +66,65 @@ Slices (each committed locally after fmt/vet/build/tests):
   returned the task; SIGTERM logged graceful shutdown; `serve` without `DEV_AUTH=true`
   refused to start.
 - Not verified: the GitHub Actions workflow (no remote/CI run); test coverage (not measured).
+  (CI ran later; see section 4.)
+
+## 3. Review-fix pass (2026-12-16)
+
+**Task (developer):** resolve a list of AI code-review findings (bugs reproduced
+against PostgreSQL, design, tests, cleanups); leave product/data-protection
+decisions open; no commits.
+
+**Changed**
+- Bugs: `Idempotency-Key` limited to visible ASCII (a non-UTF-8 key used to reach
+  PostgreSQL and return 500; now 400). Duplicate JSON fields rejected with 400,
+  compared case-folded like `encoding/json`; `optionalString` also resets per call.
+  Nil UUID rejected for workspace, path IDs, filters (400) and body fields (422).
+- Design: exported `ErrMissingIdentity`/`ErrInvalidIdentity`; replays send
+  `Idempotent-Replayed: true` and log `idempotent_replay=true`; migration 00002 adds
+  an assignee list index and an `idempotency_keys(created_at)` index; unknown-field
+  detection falls back to a generic 400 message; list bounds moved to `task`
+  constants and validated by the service; on SIGTERM readiness returns 503 for a 5s
+  drain before `Shutdown` (Compose `stop_grace_period: 25s`).
+- Tests: worker goroutines no longer call `t.Fatal`; constraint tests assert SQLSTATE
+  23514; new integration tests for DELETE-vs-PATCH races and same-key/different-payload
+  races; `task.Service` unit tests with a fake store; transport tests for each fix.
+- Cleanups: no double normalisation/validation in the service; `statusRecorder.Unwrap`;
+  `Cache-Control: no-store`; Makefile `test-integration-run` used by CI.
+
+**Verified (local):** `gofmt -l` clean; `go vet` (both tag sets) clean;
+`go test -race ./...` pass; `go build` ok; integration suite (10 tests) pass against
+PostgreSQL 18.7 on port 5433 (run directly, Compose stack untouched). Mutation check:
+disabling the key-charset check made the integration test fail with 500. A locally
+built binary returned ready 503 / live 200 after SIGTERM and then exited.
+
+**`.env.example`:** writing it was again blocked by the local permission settings.
+At the developer's request the AI wrote the same content as `env.example`; the
+developer renamed it to `.env.example` and committed it.
+
+**Deferred / not done:** CI actions still use version tags, not SHAs (no SHA was
+verified). Left for human decision: snapshot-based replay instead of the stored
+original response (SPEC §7 deviation) and its missing schema version; idempotency
+retention/erasure (GDPR); UUIDv4 vs v7; control characters in titles; trusting client
+`X-Request-ID`; `DEV_AUTH` defaulting to true in Compose; API healthcheck on a
+distroless image; an `updated_at >= created_at` CHECK; readiness under pool exhaustion.
+
+## 4. Publication and CI (2026-12-17)
+
+- At the developer's request, commit author/committer in this repository was rewritten
+  to the developer's chosen identity (repo-local git config); file contents unchanged.
+- Pushed to a private GitHub repository; PR #1 opened from `fix/review-findings`.
+- First GitHub Actions runs (push to `main`, and PR #1) passed every step: format
+  check, vet, unit/transport tests, build, integration tests against a PostgreSQL 18.7
+  service container, Docker build.
 
 ## Human review
 
-Plan decisions were approved by the developer (section 1). No human code review has
-been recorded yet.
+- Plan decisions were approved by the developer (section 1).
+- The developer requested an AI code review of the whole repository, received the
+  findings, decided which to fix and which to leave as open decisions, had a separate
+  AI agent apply the fixes, requested a second AI review of that pass, and approved
+  committing and publishing the result as PR #1.
+- On 2026-12-17 the developer reviewed PR #1 and approved it for merge into `main`.
+  GitHub does not allow an author to approve their own PR, so the approval is recorded
+  as a PR comment rather than a formal GitHub review. No reviewer other than the
+  developer was involved.

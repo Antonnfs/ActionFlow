@@ -2,7 +2,7 @@ DB_PORT ?= 5433
 TEST_DB  ?= actionflow_test
 TEST_DATABASE_URL ?= postgres://actionflow:actionflow@127.0.0.1:$(DB_PORT)/$(TEST_DB)?sslmode=disable
 
-.PHONY: up down logs migrate fmt fmt-check vet test test-integration build check demo test-db
+.PHONY: up down logs migrate fmt fmt-check vet test test-integration test-integration-run build check demo test-db
 
 ## up: build and start db, run migrations, start the API on :8080
 up:
@@ -40,6 +40,11 @@ test-db:
 
 ## test-integration: real PostgreSQL tests against the Compose database
 test-integration: test-db
+	$(MAKE) test-integration-run
+
+## test-integration-run: integration tests against an existing database
+## (TEST_DATABASE_URL from the environment, or the default above); no Docker. Used by CI.
+test-integration-run:
 	TEST_DATABASE_URL='$(TEST_DATABASE_URL)' go test -race -count=1 -tags=integration ./tests/integration/...
 
 build:

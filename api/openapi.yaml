@@ -17,7 +17,14 @@ info:
     **Idempotent create:** an optional `Idempotency-Key` makes POST retry-safe.
     A retry with the same normalized payload replays the original 201 response
     (status, `Location`, `ETag`, body) — even if the task was later updated or
-    deleted. A different payload with the same key returns 409.
+    deleted — plus `Idempotent-Replayed: true`. A different payload with the
+    same key returns 409.
+
+    **Request bodies:** strict JSON objects; unknown and duplicate fields are
+    rejected with 400 (field names match case-insensitively, so `title` and
+    `TITLE` are duplicates). UUIDs must be canonical and not the nil UUID.
+
+    **Caching:** JSON and problem responses send `Cache-Control: no-store`.
 servers:
   - url: http://localhost:8080
 tags:
@@ -35,8 +42,8 @@ paths:
         - name: Idempotency-Key
           in: header
           required: false
-          description: Opaque key, 1–128 bytes, scoped to the workspace and the create operation.
-          schema: { type: string, minLength: 1, maxLength: 128 }
+          description: Opaque key, 1–128 visible ASCII characters (0x21–0x7E, no spaces), scoped to the workspace and the create operation. Other values → 400.
+          schema: { type: string, minLength: 1, maxLength: 128, pattern: '^[!-~]{1,128}$' }
       requestBody:
         required: true
         content:
@@ -48,6 +55,9 @@ paths:
           headers:
             Location: { schema: { type: string }, description: '/v1/tasks/{id}' }
             ETag: { $ref: '#/components/headers/ETag' }
+            Idempotent-Replayed:
+              description: '`true` only when this response replays an earlier request with the same Idempotency-Key; absent otherwise.'
+              schema: { type: string, enum: ['true'] }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Task' }
@@ -70,8 +80,8 @@ paths:
         - $ref: '#/components/parameters/WorkspaceID'
         - { name: status, in: query, schema: { $ref: '#/components/schemas/Status' } }
         - { name: priority, in: query, schema: { $ref: '#/components/schemas/Priority' } }
-        - { name: meeting_id, in: query, schema: { type: string, format: uuid } }
-        - { name: assignee_id, in: query, schema: { type: string, format: uuid } }
+        - { name: meeting_id, in: query, description: Non-nil UUID; otherwise 400., schema: { type: string, format: uuid } }
+        - { name: assignee_id, in: query, description: Non-nil UUID; otherwise 400., schema: { type: string, format: uuid } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
         - { name: offset, in: query, schema: { type: integer, minimum: 0, maximum: 10000, default: 0 } }
       responses:
@@ -172,7 +182,7 @@ paths:
   /health/ready:
     get:
       tags: [health]
-      summary: Readiness (bounded database ping)
+      summary: Readiness (bounded database ping; 503 while draining for shutdown)
       operationId: ready
       responses:
         '200':
@@ -181,7 +191,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/HealthStatus' }
         '503':
-          description: Database unavailable.
+          description: Database unavailable, or the service is draining before shutdown.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -192,7 +202,7 @@ components:
       name: X-Workspace-ID
       in: header
       required: true
-      description: INSECURE development identity (DEV_AUTH=true only). Missing → 401; malformed → 400.
+      description: INSECURE development identity (DEV_AUTH=true only). Missing → 401; malformed, repeated or nil UUID → 400.
       schema: { type: string, format: uuid }
     IfMatch:
       name: If-Match
@@ -244,8 +254,8 @@ components:
       properties:
         title: { type: string, description: 'Trimmed; 1–200 Unicode code points.' }
         description: { type: [string, 'null'], maxLength: 5000 }
-        meeting_id: { type: [string, 'null'], format: uuid, description: Required when source is ai. Immutable. }
-        assignee_id: { type: [string, 'null'], format: uuid }
+        meeting_id: { type: [string, 'null'], format: uuid, description: Required when source is ai. Immutable. Nil UUID → 422. }
+        assignee_id: { type: [string, 'null'], format: uuid, description: Nil UUID → 422. }
         priority: { $ref: '#/components/schemas/Priority', default: normal }
         source: { $ref: '#/components/schemas/Source', default: manual }
         due_at: { type: [string, 'null'], format: date-time, description: RFC 3339; past values are allowed. }
@@ -257,7 +267,7 @@ components:
       properties:
         title: { type: string }
         description: { type: [string, 'null'], maxLength: 5000 }
-        assignee_id: { type: [string, 'null'], format: uuid }
+        assignee_id: { type: [string, 'null'], format: uuid, description: Nil UUID → 422. }
         priority: { $ref: '#/components/schemas/Priority' }
         status: { $ref: '#/components/schemas/Status' }
         due_at: { type: [string, 'null'], format: date-time }
@@ -306,7 +316,7 @@ components:
 
   responses:
     BadRequest:
-      description: Malformed JSON/body, unknown field, wrong JSON type, invalid query, header or path parameter.
+      description: Malformed JSON/body, unknown or duplicate field, wrong JSON type, invalid query, header or path parameter.
       content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
     Unauthorized:
       description: Missing workspace identity.

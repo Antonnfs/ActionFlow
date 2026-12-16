@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -27,7 +28,8 @@ type optionalString struct {
 }
 
 func (o *optionalString) UnmarshalJSON(b []byte) error {
-	o.Set = true
+	// Reset first so the state never mixes values from several calls.
+	*o = optionalString{Set: true}
 	if string(b) == "null" {
 		o.Null = true
 		return nil
@@ -68,7 +70,54 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) *problem {
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return badRequest("request body must contain a single JSON object")
 	}
+	if name, dup := duplicateKey(body); dup {
+		return badRequest("duplicate field " + strconv.Quote(name))
+	}
 	return nil
+}
+
+// duplicateKey reports the first repeated top-level key of a JSON object that
+// already decoded successfully. encoding/json would silently apply the last
+// occurrence (and match names case-insensitively), so a repeated field is
+// ambiguous and rejected instead. Keys are compared case-folded to match the
+// decoder's field matching.
+func duplicateKey(body []byte) (string, bool) {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return "", false
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return "", false
+		}
+		name, _ := tok.(string)
+		folded := foldKey(name)
+		if seen[folded] {
+			return name, true
+		}
+		seen[folded] = true
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return "", false
+		}
+	}
+	return "", false
+}
+
+// foldKey maps every rune to the smallest member of its Unicode simple case
+// folding orbit, so keys that encoding/json treats as equal fold equally.
+func foldKey(s string) string {
+	return strings.Map(func(r rune) rune {
+		lowest := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if f < lowest {
+				lowest = f
+			}
+		}
+		return lowest
+	}, s)
 }
 
 func describeDecodeError(err error) string {
@@ -84,8 +133,16 @@ func describeDecodeError(err error) string {
 			return "field " + strconv.Quote(typeErr.Field) + " must be a string"
 		}
 		return "request body contains a value of the wrong type"
-	case strings.HasPrefix(err.Error(), "json: unknown field "):
-		return "unknown field " + strings.TrimPrefix(err.Error(), "json: unknown field ")
+	}
+	// encoding/json has no typed error for DisallowUnknownFields. Use the
+	// field name when the message has the known shape; otherwise fall back to
+	// a generic message. The status is 400 either way.
+	msg := err.Error()
+	if name, ok := strings.CutPrefix(msg, "json: unknown field "); ok {
+		return "unknown field " + name
+	}
+	if strings.Contains(msg, "unknown field") {
+		return "request body contains an unknown field"
 	}
 	return "request body is invalid"
 }
@@ -97,13 +154,15 @@ func (fe *fieldErrors) add(field, detail string) {
 	*fe = append(*fe, problemField{Pointer: "/" + field, Detail: detail})
 }
 
-// parseUUID accepts only the canonical 36-character hyphenated form.
+// parseUUID accepts only the canonical 36-character hyphenated form and
+// rejects the nil UUID, which never identifies a real workspace, meeting,
+// user or task.
 func parseUUID(s string) (uuid.UUID, bool) {
 	if len(s) != 36 {
 		return uuid.UUID{}, false
 	}
 	id, err := uuid.Parse(s)
-	return id, err == nil
+	return id, err == nil && id != uuid.Nil
 }
 
 func (fe *fieldErrors) uuidField(field string, s *string) *uuid.UUID {
@@ -112,7 +171,7 @@ func (fe *fieldErrors) uuidField(field string, s *string) *uuid.UUID {
 	}
 	id, ok := parseUUID(*s)
 	if !ok {
-		fe.add(field, "must be a UUID")
+		fe.add(field, "must be a non-nil UUID")
 		return nil
 	}
 	return &id

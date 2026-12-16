@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 const (
 	testWS     = "00000000-0000-4000-8000-0000000000aa"
 	testMeetID = "00000000-0000-4000-8000-0000000000bb"
+	nilUUID    = "00000000-0000-0000-0000-000000000000"
 )
 
 // memStore is an in-memory task.Store for transport tests. It does not try to
@@ -29,9 +31,12 @@ const (
 type memStore struct {
 	mu    sync.Mutex
 	tasks map[uuid.UUID]task.Task
+	keys  map[string]task.IdempotentCreate
 }
 
-func newMemStore() *memStore { return &memStore{tasks: map[uuid.UUID]task.Task{}} }
+func newMemStore() *memStore {
+	return &memStore{tasks: map[uuid.UUID]task.Task{}, keys: map[string]task.IdempotentCreate{}}
+}
 
 func (m *memStore) Create(_ context.Context, t task.Task) error {
 	m.mu.Lock()
@@ -40,8 +45,17 @@ func (m *memStore) Create(_ context.Context, t task.Task) error {
 	return nil
 }
 
-func (m *memStore) CreateIdempotent(ctx context.Context, t task.Task, _, _ string, h []byte) (task.IdempotentCreate, error) {
-	return task.IdempotentCreate{Task: t, RequestHash: h}, m.Create(ctx, t)
+func (m *memStore) CreateIdempotent(_ context.Context, t task.Task, op, key string, h []byte) (task.IdempotentCreate, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := t.WorkspaceID.String() + "/" + op + "/" + key
+	if rec, ok := m.keys[k]; ok {
+		rec.Replayed = true
+		return rec, nil
+	}
+	m.tasks[t.ID] = t
+	m.keys[k] = task.IdempotentCreate{Task: t, RequestHash: h}
+	return m.keys[k], nil
 }
 
 func (m *memStore) Get(_ context.Context, ws, id uuid.UUID) (task.Task, error) {
@@ -98,7 +112,7 @@ type pingFunc func(context.Context) error
 
 func (f pingFunc) Ping(ctx context.Context) error { return f(ctx) }
 
-func newTestHandler(t *testing.T, db Pinger) http.Handler {
+func newTestHandler(t *testing.T, db Pinger) *Handler {
 	t.Helper()
 	if db == nil {
 		db = pingFunc(func(context.Context) error { return nil })
@@ -189,6 +203,7 @@ func TestCreateRejections(t *testing.T) {
 	}{
 		{"missing identity", req{body: `{"title":"x"}`, headers: map[string]string{workspaceHeader: ""}}, 401, ""},
 		{"invalid identity", req{body: `{"title":"x"}`, headers: map[string]string{workspaceHeader: "nope"}}, 400, ""},
+		{"nil workspace", req{body: `{"title":"x"}`, headers: map[string]string{workspaceHeader: nilUUID}}, 400, ""},
 		{"no content type", req{body: `{"title":"x"}`, headers: map[string]string{"Content-Type": ""}}, 415, ""},
 		{"wrong content type", req{body: `{"title":"x"}`, headers: map[string]string{"Content-Type": "text/plain"}}, 415, ""},
 		{"oversized", req{body: `{"title":"x","description":"` + long + `"}`}, 413, ""},
@@ -203,6 +218,14 @@ func TestCreateRejections(t *testing.T) {
 		{"client workspace", req{body: `{"title":"x","workspace_id":"` + testMeetID + `"}`}, 400, ""},
 		{"wrong type", req{body: `{"title":5}`}, 400, ""},
 		{"long idempotency key", req{body: `{"title":"x"}`, headers: map[string]string{"Idempotency-Key": strings.Repeat("k", 129)}}, 400, ""},
+		{"non-UTF-8 idempotency key", req{body: `{"title":"x"}`, headers: map[string]string{"Idempotency-Key": "k\xff"}}, 400, ""},
+		{"non-ASCII idempotency key", req{body: `{"title":"x"}`, headers: map[string]string{"Idempotency-Key": "ключ"}}, 400, ""},
+		{"idempotency key with space", req{body: `{"title":"x"}`, headers: map[string]string{"Idempotency-Key": "a b"}}, 400, ""},
+		{"duplicate field", req{body: `{"title":"a","title":"b"}`}, 400, ""},
+		{"duplicate null then value", req{body: `{"title":null,"title":"x"}`}, 400, ""},
+		{"case-folded duplicate", req{body: `{"title":"a","TITLE":"b"}`}, 400, ""},
+		{"nil meeting uuid", req{body: `{"title":"x","meeting_id":"` + nilUUID + `"}`}, 422, "/meeting_id"},
+		{"nil assignee uuid", req{body: `{"title":"x","assignee_id":"` + nilUUID + `"}`}, 422, "/assignee_id"},
 		{"missing title", req{body: `{}`}, 422, "/title"},
 		{"null title", req{body: `{"title":null}`}, 422, "/title"},
 		{"blank title", req{body: `{"title":"   "}`}, 422, "/title"},
@@ -274,6 +297,10 @@ func TestPatchRejections(t *testing.T) {
 		{"null status", path, `{"status":null}`, `"1"`, 422},
 		{"bad status", path, `{"status":"done"}`, `"1"`, 422},
 		{"bad assignee", path, `{"assignee_id":"x"}`, `"1"`, 422},
+		{"nil assignee", path, `{"assignee_id":"` + nilUUID + `"}`, `"1"`, 422},
+		{"duplicate null then value", path, `{"description":null,"description":"new"}`, `"1"`, 400},
+		{"duplicate required field", path, `{"title":null,"title":"x"}`, `"1"`, 400},
+		{"nil path id", "/v1/tasks/" + nilUUID, `{"title":"x"}`, `"1"`, 400},
 		{"immutable meeting_id", path, `{"meeting_id":null}`, `"1"`, 400},
 		{"immutable source", path, `{"source":"ai"}`, `"1"`, 400},
 		{"client version", path, `{"version":5}`, `"1"`, 400},
@@ -314,6 +341,7 @@ func TestListQueryValidation(t *testing.T) {
 	for _, q := range []string{
 		"limit=0", "limit=101", "limit=x", "offset=-1", "offset=10001", "status=done", "priority=p0",
 		"meeting_id=1", "assignee_id=x", "sort=title", "status=pending&status=completed",
+		"meeting_id=" + nilUUID, "assignee_id=" + nilUUID,
 	} {
 		t.Run(q, func(t *testing.T) {
 			rec := do(t, h, req{method: "GET", path: "/v1/tasks?" + q})
@@ -390,5 +418,125 @@ func TestRequestIDPropagation(t *testing.T) {
 	rec = do(t, h, req{method: "GET", path: "/health/live", headers: map[string]string{"X-Request-ID": "bad id\n"}})
 	if got := rec.Header().Get("X-Request-ID"); got == "" || strings.ContainsAny(got, " \n") {
 		t.Fatalf("unsafe request id not replaced: %q", got)
+	}
+}
+
+func TestReadinessWhileDraining(t *testing.T) {
+	h := newTestHandler(t, nil)
+	h.StartDraining()
+	rec := do(t, h, req{method: "GET", path: "/health/ready"})
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("ready while draining: status %d", rec.Code)
+	}
+	decodeProblem(t, rec)
+	if rec := do(t, h, req{method: "GET", path: "/health/live"}); rec.Code != http.StatusOK {
+		t.Fatalf("live while draining: status %d", rec.Code)
+	}
+	if rec := do(t, h, req{method: "GET", path: "/v1/tasks"}); rec.Code != http.StatusOK {
+		t.Fatalf("in-flight API traffic must still be served while draining: status %d", rec.Code)
+	}
+}
+
+func TestIdempotentReplayIsMarked(t *testing.T) {
+	h := newTestHandler(t, nil)
+	r := req{method: "POST", path: "/v1/tasks", body: `{"title":"x"}`, headers: map[string]string{"Idempotency-Key": "key-1"}}
+	first := do(t, h, r)
+	replay := do(t, h, r)
+	if first.Code != http.StatusCreated || replay.Code != http.StatusCreated {
+		t.Fatalf("statuses %d, %d", first.Code, replay.Code)
+	}
+	if got := first.Header().Get(replayedHeader); got != "" {
+		t.Fatalf("original response must not be marked as replay, got %q", got)
+	}
+	if got := replay.Header().Get(replayedHeader); got != "true" {
+		t.Fatalf("%s = %q, want true", replayedHeader, got)
+	}
+	if first.Body.String() != replay.Body.String() || first.Header().Get("ETag") != replay.Header().Get("ETag") ||
+		first.Header().Get("Location") != replay.Header().Get("Location") {
+		t.Fatal("replay must equal the original response")
+	}
+}
+
+func TestCacheControlNoStore(t *testing.T) {
+	h := newTestHandler(t, nil)
+	created := do(t, h, req{method: "POST", path: "/v1/tasks", body: `{"title":"x"}`})
+	var tr taskResponse
+	_ = json.Unmarshal(created.Body.Bytes(), &tr)
+	for name, rec := range map[string]*httptest.ResponseRecorder{
+		"create":  created,
+		"get":     do(t, h, req{method: "GET", path: "/v1/tasks/" + tr.ID}),
+		"list":    do(t, h, req{method: "GET", path: "/v1/tasks"}),
+		"problem": do(t, h, req{method: "GET", path: "/v1/tasks/" + uuid.NewString()}),
+	} {
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s: Cache-Control = %q, want no-store", name, got)
+		}
+	}
+}
+
+type authFunc func(*http.Request) (uuid.UUID, error)
+
+func (f authFunc) Authenticate(r *http.Request) (uuid.UUID, error) { return f(r) }
+
+// TestCustomAuthenticatorErrors checks that an Authenticator outside the dev
+// adapter can signal 401/400 by wrapping the exported sentinel errors.
+func TestCustomAuthenticatorErrors(t *testing.T) {
+	tests := []struct {
+		err    error
+		status int
+	}{
+		{fmt.Errorf("token absent: %w", ErrMissingIdentity), http.StatusUnauthorized},
+		{fmt.Errorf("bad claim: %w", ErrInvalidIdentity), http.StatusBadRequest},
+		{errors.New("identity provider unavailable"), http.StatusInternalServerError},
+	}
+	for _, tc := range tests {
+		svc := task.NewService(newMemStore(), time.Now, uuid.New)
+		h := NewHandler(svc, authFunc(func(*http.Request) (uuid.UUID, error) { return uuid.Nil, tc.err }),
+			pingFunc(func(context.Context) error { return nil }), slog.New(slog.NewTextHandler(io.Discard, nil)))
+		rec := do(t, h, req{method: "GET", path: "/v1/tasks"})
+		if rec.Code != tc.status {
+			t.Errorf("%v: status %d, want %d", tc.err, rec.Code, tc.status)
+		}
+		if p := decodeProblem(t, rec); strings.Contains(p.Detail, "unavailable") {
+			t.Errorf("internal error detail leaked: %q", p.Detail)
+		}
+	}
+}
+
+func TestStatusRecorderSupportsResponseController(t *testing.T) {
+	var flushErr error
+	h := withObservability(slog.New(slog.NewTextHandler(io.Discard, nil)), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		flushErr = http.NewResponseController(w).Flush()
+	}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	if flushErr != nil || !rec.Flushed {
+		t.Fatalf("Flush through statusRecorder: err=%v flushed=%v", flushErr, rec.Flushed)
+	}
+}
+
+func TestOptionalStringResetsBetweenCalls(t *testing.T) {
+	var o optionalString
+	if err := o.UnmarshalJSON([]byte(`null`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.UnmarshalJSON([]byte(`"new"`)); err != nil {
+		t.Fatal(err)
+	}
+	if !o.Set || o.Null || o.Value != "new" {
+		t.Fatalf("state after null then value: %+v", o)
+	}
+}
+
+func TestDescribeDecodeErrorUnknownField(t *testing.T) {
+	tests := map[string]string{
+		`json: unknown field "x"`:         `unknown field "x"`,
+		`json: some future unknown field`: "request body contains an unknown field",
+		`something unrelated went wrong`:  "request body is invalid",
+	}
+	for in, want := range tests {
+		if got := describeDecodeError(errors.New(in)); got != want {
+			t.Errorf("describeDecodeError(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

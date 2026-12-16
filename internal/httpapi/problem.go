@@ -51,6 +51,7 @@ func writeProblem(w http.ResponseWriter, r *http.Request, p *problem) {
 	p.Instance = r.URL.Path
 	p.RequestID = requestIDFrom(r.Context())
 	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(p.Status)
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)

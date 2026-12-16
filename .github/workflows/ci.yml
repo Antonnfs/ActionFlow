@@ -41,6 +41,6 @@ jobs:
       - name: Build
         run: make build
       - name: Integration tests
-        run: go test -race -count=1 -tags=integration ./tests/integration/...
+        run: make test-integration-run
       - name: Docker build
         run: docker build -t actionflow:ci .

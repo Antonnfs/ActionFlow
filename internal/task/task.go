@@ -137,6 +137,11 @@ func New(id, workspaceID uuid.UUID, params CreateParams, now time.Time) (Task, e
 	if err != nil {
 		return Task{}, err
 	}
+	return newFromNormalized(id, workspaceID, p, now), nil
+}
+
+// newFromNormalized builds a task from params that Normalize already accepted.
+func newFromNormalized(id, workspaceID uuid.UUID, p CreateParams, now time.Time) Task {
 	now = NormalizeTime(now)
 	return Task{
 		ID:          id,
@@ -152,7 +157,7 @@ func New(id, workspaceID uuid.UUID, params CreateParams, now time.Time) (Task, e
 		Version:     1,
 		CreatedAt:   now,
 		UpdatedAt:   now,
-	}, nil
+	}
 }
 
 // Nullable is an optional patch value that can also be explicitly cleared.
@@ -206,6 +211,11 @@ func (t Task) Apply(p Patch, now time.Time) (Task, error) {
 	if err := p.Validate(); err != nil {
 		return Task{}, err
 	}
+	return t.apply(p, now)
+}
+
+// apply is Apply for a patch that already passed Validate.
+func (t Task) apply(p Patch, now time.Time) (Task, error) {
 	if p.Status != nil && !t.Status.CanTransitionTo(*p.Status) {
 		return Task{}, &TransitionError{From: t.Status, To: *p.Status}
 	}

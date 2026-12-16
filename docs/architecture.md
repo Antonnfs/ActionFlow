@@ -26,8 +26,9 @@ React can generate types from the OpenAPI file, use list filters and pagination,
 send `If-Match`, refetch on 412 and render field-level errors.
 
 **Scaling.** Run stateless replicas behind a load balancer; constraints and
-conditional updates hold across replicas. Watch p95 latency, pool saturation, query
-plans, 412/409 rates and idempotency replay rate. Tune indexes and pool size first;
+conditional updates hold across replicas. On SIGTERM readiness fails for 5s before
+graceful shutdown. Watch p95 latency, pool saturation, query plans, 412/409 rates and
+idempotency replay rate (replays are logged and marked `Idempotent-Replayed`). Tune indexes and pool size first;
 add read replicas, caching or partitioning only when measurements justify it, and
 never serve read-after-write or authorisation-sensitive reads from lagging replicas.
 
@@ -41,14 +42,15 @@ consumers. No event on replay or failed mutation. Not implemented.
 - *Pagination:* offset; drifts under concurrent writes; cursor pagination later.
 - *Deletion:* hard delete, no audit trail.
 - *Idempotency retention:* kept forever; snapshots retain task text after deletion,
-  which conflicts with data minimisation and erasure. Production needs a TTL and an
-  erasure path covering snapshots — to be decided with the data-protection owner.
+  which conflicts with data minimisation and erasure. Production needs a TTL (a
+  `created_at` index exists) and snapshot erasure — for the data-protection owner.
 - *References:* meeting/assignee IDs are syntax-checked only.
 - *Timestamps:* app clock (enables complete reservation rows); minor skew between
   replicas can affect `created_at` ordering.
 - *No real monolith integration* was built or tested.
 
 **AI usage.** Built with Claude Code (Claude Opus 5.5) from SPEC.md: it proposed the
-plan and decisions (approved by the developer), wrote the code, tests and docs, and
-ran fmt/vet/tests/build, the demo and a mutation check. Details and corrections are
-in [ai-usage.md](ai-usage.md). Human code review has not yet been recorded.
+plan and decisions (approved by the developer), wrote the code, tests and docs, ran
+fmt/vet/tests/build, the demo and mutation checks, and fixed AI code-review findings. Details and corrections are
+in [ai-usage.md](ai-usage.md). The developer directed the AI review and fix pass,
+then reviewed and approved PR #1. CI passes on GitHub Actions.

@@ -14,6 +14,13 @@ import (
 // OperationCreate scopes idempotency keys to the create operation.
 const OperationCreate = "create_task"
 
+// List pagination bounds.
+const (
+	DefaultListLimit = 20
+	MaxListLimit     = 100
+	MaxListOffset    = 10000
+)
+
 // ListFilter selects tasks within a workspace. Nil fields do not filter.
 type ListFilter struct {
 	Status     *Status
@@ -22,6 +29,17 @@ type ListFilter struct {
 	AssigneeID *uuid.UUID
 	Limit      int
 	Offset     int
+}
+
+func (f ListFilter) validate() error {
+	var verr ValidationError
+	if f.Limit < 1 || f.Limit > MaxListLimit {
+		verr.Add("limit", fmt.Sprintf("must be between 1 and %d", MaxListLimit))
+	}
+	if f.Offset < 0 || f.Offset > MaxListOffset {
+		verr.Add("offset", fmt.Sprintf("must be between 0 and %d", MaxListOffset))
+	}
+	return verr.OrNil()
 }
 
 // Page is one page of a task list.
@@ -79,10 +97,7 @@ func (s *Service) Create(ctx context.Context, workspaceID uuid.UUID, params Crea
 	if err != nil {
 		return Task{}, false, err
 	}
-	t, err = New(s.newID(), workspaceID, normalized, s.now())
-	if err != nil {
-		return Task{}, false, err
-	}
+	t = newFromNormalized(s.newID(), workspaceID, normalized, s.now())
 	if idempotencyKey == "" {
 		if err := s.store.Create(ctx, t); err != nil {
 			return Task{}, false, err
@@ -109,8 +124,15 @@ func (s *Service) Get(ctx context.Context, workspaceID, id uuid.UUID) (Task, err
 	return s.store.Get(ctx, workspaceID, id)
 }
 
-// List returns a page of tasks. The caller validates Limit and Offset bounds.
+// List returns a page of tasks. A zero Limit means DefaultListLimit; Limit
+// above MaxListLimit or Offset outside [0, MaxListOffset] is a ValidationError.
 func (s *Service) List(ctx context.Context, workspaceID uuid.UUID, f ListFilter) (Page, error) {
+	if f.Limit == 0 {
+		f.Limit = DefaultListLimit
+	}
+	if err := f.validate(); err != nil {
+		return Page{}, err
+	}
 	limit := f.Limit
 	f.Limit = limit + 1 // fetch one extra row to derive HasMore
 	items, err := s.store.List(ctx, workspaceID, f)
@@ -138,7 +160,7 @@ func (s *Service) Update(ctx context.Context, workspaceID, id uuid.UUID, expecte
 	if current.Version != expectedVersion {
 		return Task{}, ErrVersionMismatch
 	}
-	next, err := current.Apply(p, s.now())
+	next, err := current.apply(p, s.now()) // p was validated above
 	if err != nil {
 		return Task{}, err
 	}
