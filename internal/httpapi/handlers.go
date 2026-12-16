@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"actionflow/internal/metrics"
 	"actionflow/internal/task"
 )
 
@@ -36,6 +37,7 @@ type API struct {
 	auth     Authenticator
 	db       Pinger
 	log      *slog.Logger
+	metrics  *metrics.HTTP
 	draining atomic.Bool
 }
 
@@ -49,9 +51,10 @@ type Handler struct {
 // routing new requests before the server shuts down. Liveness is unaffected.
 func (h *Handler) StartDraining() { h.api.draining.Store(true) }
 
-// NewHandler builds the complete HTTP handler including middleware.
-func NewHandler(svc *task.Service, auth Authenticator, db Pinger, log *slog.Logger) *Handler {
-	a := &API{svc: svc, auth: auth, db: db, log: log}
+// NewHandler builds the complete HTTP handler including middleware. It does
+// not serve /metrics: metrics are exposed on a separate listener.
+func NewHandler(svc *task.Service, auth Authenticator, db Pinger, log *slog.Logger, m *metrics.HTTP) *Handler {
+	a := &API{svc: svc, auth: auth, db: db, log: log, metrics: m}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", a.live)
 	mux.HandleFunc("GET /health/ready", a.ready)
@@ -67,7 +70,7 @@ func NewHandler(svc *task.Service, auth Authenticator, db Pinger, log *slog.Logg
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, newProblem(http.StatusNotFound, "not-found", "resource not found"))
 	})
-	return &Handler{Handler: withObservability(log, mux), api: a}
+	return &Handler{Handler: withObservability(log, m, mux), api: a}
 }
 
 func methodNotAllowed(allow string) http.HandlerFunc {
@@ -213,12 +216,13 @@ func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 
 	t, replayed, err := a.svc.Create(r.Context(), workspaceFrom(r.Context()), params, key)
 	if err != nil {
-		writeError(w, r, a.log, err)
+		a.writeError(w, r, err)
 		return
 	}
 	// A replay re-renders the original snapshot, so status, Location, ETag
 	// and body equal the original response; only the replay marker is added.
 	if replayed {
+		a.metrics.IdempotentReplay()
 		w.Header().Set(replayedHeader, "true")
 		a.log.InfoContext(r.Context(), "idempotent replay",
 			"request_id", requestIDFrom(r.Context()), "idempotent_replay", true)
@@ -257,7 +261,7 @@ func (a *API) getTask(w http.ResponseWriter, r *http.Request) {
 	}
 	t, err := a.svc.Get(r.Context(), workspaceFrom(r.Context()), id)
 	if err != nil {
-		writeError(w, r, a.log, err)
+		a.writeError(w, r, err)
 		return
 	}
 	writeTask(w, http.StatusOK, t)
@@ -268,10 +272,14 @@ type listResponse struct {
 	Limit   int            `json:"limit"`
 	Offset  int            `json:"offset"`
 	HasMore bool           `json:"has_more"`
+	// NextCursor continues after the last item (same filters); null when
+	// has_more is false. Returned in offset and cursor mode alike.
+	NextCursor *string `json:"next_cursor"`
 }
 
 var listParams = map[string]bool{
 	"status": true, "priority": true, "meeting_id": true, "assignee_id": true, "limit": true, "offset": true,
+	"cursor": true,
 }
 
 func (a *API) listTasks(w http.ResponseWriter, r *http.Request) {
@@ -282,12 +290,16 @@ func (a *API) listTasks(w http.ResponseWriter, r *http.Request) {
 	}
 	page, err := a.svc.List(r.Context(), workspaceFrom(r.Context()), f)
 	if err != nil {
-		writeError(w, r, a.log, err)
+		a.writeError(w, r, err)
 		return
 	}
 	resp := listResponse{Items: make([]taskResponse, len(page.Items)), Limit: page.Limit, Offset: page.Offset, HasMore: page.HasMore}
 	for i, t := range page.Items {
 		resp.Items[i] = toResponse(t)
+	}
+	if page.Next != nil {
+		c := encodeCursor(*page.Next, f)
+		resp.NextCursor = &c
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -344,6 +356,17 @@ func parseListQuery(q url.Values) (task.ListFilter, *problem) {
 			return f, badRequest("offset must be an integer between 0 and " + strconv.Itoa(task.MaxListOffset))
 		}
 		f.Offset = n
+	}
+	if v, ok := q["cursor"]; ok {
+		if _, both := q["offset"]; both {
+			return f, badRequest("cursor and offset must not be combined")
+		}
+		// Decoded after the filters: the cursor must match them.
+		pos, prob := decodeCursor(v[0], f)
+		if prob != nil {
+			return f, prob
+		}
+		f.After = &pos
 	}
 	return f, nil
 }
@@ -415,7 +438,7 @@ func (a *API) patchTask(w http.ResponseWriter, r *http.Request) {
 
 	t, err := a.svc.Update(r.Context(), workspaceFrom(r.Context()), id, version, patch)
 	if err != nil {
-		writeError(w, r, a.log, err)
+		a.writeError(w, r, err)
 		return
 	}
 	writeTask(w, http.StatusOK, t)
@@ -433,7 +456,7 @@ func (a *API) deleteTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.svc.Delete(r.Context(), workspaceFrom(r.Context()), id, version); err != nil {
-		writeError(w, r, a.log, err)
+		a.writeError(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

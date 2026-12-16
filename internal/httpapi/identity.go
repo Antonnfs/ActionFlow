@@ -64,7 +64,7 @@ func (a *API) requireWorkspace(next http.HandlerFunc) http.HandlerFunc {
 			writeProblem(w, r, badRequest(workspaceHeader+" must be a single non-nil UUID"))
 			return
 		case err != nil:
-			writeError(w, r, a.log, err)
+			a.writeError(w, r, err)
 			return
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), workspaceKey{}, ws)))

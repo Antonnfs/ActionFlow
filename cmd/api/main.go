@@ -16,9 +16,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"actionflow/internal/config"
 	"actionflow/internal/httpapi"
+	"actionflow/internal/metrics"
 	"actionflow/internal/postgres"
 	"actionflow/internal/task"
 )
@@ -80,27 +82,34 @@ func serve(ctx context.Context, stop context.CancelFunc, log *slog.Logger) error
 
 	store := postgres.NewTaskStore(pool, dbQueryTimeout)
 	svc := task.NewService(store, time.Now, uuid.New)
-	handler := httpapi.NewHandler(svc, httpapi.DevHeaderAuthenticator{}, pool, log)
 
-	srv := &http.Server{
-		Addr:              cfg.HTTPAddr,
-		Handler:           handler,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      15 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		MaxHeaderBytes:    16 << 10,
+	// One explicit registry for the process; never the global default.
+	reg := metrics.NewRegistry()
+	reg.MustRegister(metrics.NewPoolCollector(poolStats(pool)))
+	handler := httpapi.NewHandler(svc, httpapi.DevHeaderAuthenticator{}, pool, log, metrics.NewHTTP(reg))
+
+	servers := []namedServer{{"api", newServer(cfg.HTTPAddr, handler)}}
+	if cfg.MetricsAddr != "" {
+		// Separate listener: the API port never serves /metrics and the
+		// metrics port never serves the task API.
+		servers = append(servers, namedServer{"metrics", newServer(cfg.MetricsAddr, metrics.Handler(reg, log))})
+	} else {
+		log.Info("metrics server disabled: METRICS_ADDR is empty")
 	}
 
-	errCh := make(chan error, 1)
-	go func() {
-		log.Info("listening", "addr", cfg.HTTPAddr)
-		errCh <- srv.ListenAndServe()
-	}()
+	errCh := make(chan error, len(servers))
+	for _, s := range servers {
+		go func() {
+			log.Info("listening", "server", s.name, "addr", s.srv.Addr)
+			if err := s.srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- fmt.Errorf("%s server: %w", s.name, err)
+			}
+		}()
+	}
 
 	select {
 	case err := <-errCh:
-		return fmt.Errorf("http server: %w", err)
+		return err
 	case <-ctx.Done():
 	}
 
@@ -113,9 +122,53 @@ func serve(ctx context.Context, stop context.CancelFunc, log *slog.Logger) error
 	log.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return fmt.Errorf("graceful shutdown: %w", err)
+	// The API server stops first, so the metrics server can still be scraped
+	// while in-flight API requests finish.
+	var errs []error
+	for _, s := range servers {
+		if err := s.srv.Shutdown(shutdownCtx); err != nil {
+			errs = append(errs, fmt.Errorf("graceful shutdown of %s server: %w", s.name, err))
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return err
 	}
 	log.Info("stopped")
 	return nil
+}
+
+type namedServer struct {
+	name string
+	srv  *http.Server
+}
+
+// newServer returns an HTTP server with bounded timeouts and header size.
+func newServer(addr string, h http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           h,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
+}
+
+// poolStats adapts pgxpool statistics to the metrics package, so neither
+// internal/postgres nor internal/metrics depends on the other.
+func poolStats(pool *pgxpool.Pool) func() metrics.PoolStats {
+	return func() metrics.PoolStats {
+		s := pool.Stat()
+		return metrics.PoolStats{
+			AcquiredConns:        s.AcquiredConns(),
+			IdleConns:            s.IdleConns(),
+			TotalConns:           s.TotalConns(),
+			MaxConns:             s.MaxConns(),
+			AcquireCount:         s.AcquireCount(),
+			AcquireDuration:      s.AcquireDuration(),
+			EmptyAcquireCount:    s.EmptyAcquireCount(),
+			CanceledAcquireCount: s.CanceledAcquireCount(),
+		}
+	}
 }

@@ -1,6 +1,7 @@
 # Local development stack. Credentials are local-only defaults, not secrets.
 # Override via shell environment or a .env file: POSTGRES_USER, POSTGRES_PASSWORD,
-# POSTGRES_DB, DB_PORT (host, default 5433), API_PORT (host, default 8080), DEV_AUTH.
+# POSTGRES_DB, DB_PORT (host, default 5433), API_PORT (host, default 8080),
+# METRICS_PORT (host, default 9090), DEV_AUTH.
 name: actionflow
 
 x-app-env: &app-env
@@ -38,9 +39,13 @@ services:
   api:
     build: .
     command: ["serve"]
-    environment: *app-env
+    environment:
+      <<: *app-env
+      # Prometheus /metrics on a separate listener (not exposed on the API port).
+      METRICS_ADDR: ":9090"
     ports:
       - "127.0.0.1:${API_PORT:-8080}:8080"
+      - "127.0.0.1:${METRICS_PORT:-9090}:9090"
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -22,15 +22,19 @@ type fakeStore struct {
 	listItems []Task
 	listArg   ListFilter
 
-	calls []string
+	writeErr error // returned by UpdateIfVersion and DeleteIfVersion
+
+	calls  []string
+	events []Event // events the store would have committed
 }
 
-func (f *fakeStore) Create(context.Context, Task) error {
+func (f *fakeStore) Create(_ context.Context, _ Task, e Event) error {
 	f.calls = append(f.calls, "Create")
+	f.events = append(f.events, e)
 	return nil
 }
 
-func (f *fakeStore) CreateIdempotent(_ context.Context, t Task, _, _ string, h []byte) (IdempotentCreate, error) {
+func (f *fakeStore) CreateIdempotent(_ context.Context, t Task, e Event, _, _ string, h []byte) (IdempotentCreate, error) {
 	f.calls = append(f.calls, "CreateIdempotent")
 	if f.idemErr != nil {
 		return IdempotentCreate{}, f.idemErr
@@ -38,6 +42,7 @@ func (f *fakeStore) CreateIdempotent(_ context.Context, t Task, _, _ string, h [
 	if f.idemResult.Replayed {
 		return f.idemResult, nil
 	}
+	f.events = append(f.events, e)
 	return IdempotentCreate{Task: t, RequestHash: h}, nil
 }
 
@@ -52,13 +57,21 @@ func (f *fakeStore) List(_ context.Context, _ uuid.UUID, lf ListFilter) ([]Task,
 	return f.listItems, nil
 }
 
-func (f *fakeStore) UpdateIfVersion(_ context.Context, t Task, _ int) (Task, error) {
+func (f *fakeStore) UpdateIfVersion(_ context.Context, t Task, _ int, e Event) (Task, error) {
 	f.calls = append(f.calls, "UpdateIfVersion")
+	if f.writeErr != nil {
+		return Task{}, f.writeErr
+	}
+	f.events = append(f.events, e)
 	return t, nil
 }
 
-func (f *fakeStore) DeleteIfVersion(context.Context, uuid.UUID, uuid.UUID, int) error {
+func (f *fakeStore) DeleteIfVersion(_ context.Context, _, _ uuid.UUID, _ int, e Event) error {
 	f.calls = append(f.calls, "DeleteIfVersion")
+	if f.writeErr != nil {
+		return f.writeErr
+	}
+	f.events = append(f.events, e)
 	return nil
 }
 
@@ -190,8 +203,12 @@ func TestServiceCreate(t *testing.T) {
 
 func TestServiceList(t *testing.T) {
 	ctx := context.Background()
+	pos := &Position{CreatedAt: testNow, ID: taskID}
 	for _, f := range []ListFilter{
 		{Limit: -1}, {Limit: MaxListLimit + 1}, {Limit: 1, Offset: -1}, {Limit: 1, Offset: MaxListOffset + 1},
+		{Limit: 1, Offset: 1, After: pos},
+		{Limit: 1, After: &Position{CreatedAt: testNow}},
+		{Limit: 1, After: &Position{ID: taskID}},
 	} {
 		store := &fakeStore{}
 		var verr *ValidationError
@@ -208,5 +225,27 @@ func TestServiceList(t *testing.T) {
 	if store.listArg.Limit != DefaultListLimit+1 || page.Limit != DefaultListLimit || len(page.Items) != DefaultListLimit || !page.HasMore {
 		t.Fatalf("zero limit must default and fetch one extra row: arg=%+v page limit=%d items=%d more=%v",
 			store.listArg, page.Limit, len(page.Items), page.HasMore)
+	}
+
+	// Next is the position of the last returned item, only when there is more.
+	items := []Task{
+		{ID: uuid.New(), CreatedAt: testNow.Add(2 * time.Second)},
+		{ID: uuid.New(), CreatedAt: testNow.Add(time.Second)},
+		{ID: uuid.New(), CreatedAt: testNow},
+	}
+	store = &fakeStore{listItems: items}
+	page, err = newTestService(store).List(ctx, wsID, ListFilter{Limit: 2, After: &Position{CreatedAt: testNow.Add(time.Hour), ID: taskID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Next == nil || page.Next.ID != items[1].ID || !page.Next.CreatedAt.Equal(items[1].CreatedAt) {
+		t.Fatalf("Next = %+v, want position of item 1", page.Next)
+	}
+	if a := store.listArg.After; a == nil || a.ID != taskID || !a.CreatedAt.Equal(NormalizeTime(testNow.Add(time.Hour))) {
+		t.Fatalf("After not passed (normalized) to the store: %+v", a)
+	}
+	store = &fakeStore{listItems: items[:2]}
+	if page, err = newTestService(store).List(ctx, wsID, ListFilter{Limit: 2}); err != nil || page.HasMore || page.Next != nil {
+		t.Fatalf("last page must have no Next: %+v err=%v", page, err)
 	}
 }

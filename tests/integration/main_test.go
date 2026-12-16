@@ -18,8 +18,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"actionflow/internal/httpapi"
+	"actionflow/internal/metrics"
 	"actionflow/internal/postgres"
 	"actionflow/internal/task"
 )
@@ -57,7 +59,8 @@ func startApp(t *testing.T) *app {
 	}
 	store := postgres.NewTaskStore(pool, 10*time.Second)
 	svc := task.NewService(store, time.Now, uuid.New)
-	h := httpapi.NewHandler(svc, httpapi.DevHeaderAuthenticator{}, pool, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	h := httpapi.NewHandler(svc, httpapi.DevHeaderAuthenticator{}, pool, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		metrics.NewHTTP(prometheus.NewRegistry()))
 	a := &app{pool: pool, store: store, server: httptest.NewServer(h)}
 	t.Cleanup(a.stop)
 	return a
@@ -79,7 +82,7 @@ func newWorkspace(t *testing.T) string {
 			return
 		}
 		defer pool.Close()
-		for _, table := range []string{"tasks", "idempotency_keys"} {
+		for _, table := range []string{"tasks", "idempotency_keys", "outbox_events"} {
 			if _, err := pool.Exec(context.Background(), "DELETE FROM "+table+" WHERE workspace_id = $1", ws); err != nil {
 				t.Errorf("cleanup %s: %v", table, err)
 			}

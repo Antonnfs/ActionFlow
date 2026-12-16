@@ -43,17 +43,41 @@ func insertArgs(t task.Task) []any {
 	}
 }
 
-// Create inserts a new task.
-func (s *TaskStore) Create(ctx context.Context, t task.Task) error {
-	ctx, cancel := context.WithTimeout(ctx, s.queryTimeout)
-	defer cancel()
-	if _, err := s.pool.Exec(ctx, insertTaskSQL, insertArgs(t)...); err != nil {
-		return fmt.Errorf("insert task: %w", err)
+const insertEventSQL = `INSERT INTO outbox_events
+	(event_id, workspace_id, aggregate_type, aggregate_id, event_type, version, occurred_at, payload)
+	VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`
+
+// insertEvent writes e to the outbox inside the caller's transaction.
+func insertEvent(ctx context.Context, tx pgx.Tx, e task.Event) error {
+	payload, err := e.Payload()
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, insertEventSQL, e.ID, e.WorkspaceID, task.AggregateTypeTask, e.AggregateID,
+		string(e.Type), e.Version, e.OccurredAt, payload); err != nil {
+		return fmt.Errorf("insert outbox event: %w", err)
 	}
 	return nil
 }
 
-// CreateIdempotent reserves the key and inserts the task in one transaction.
+// errNoRowMatched aborts a conditional-write transaction that matched no row,
+// so its event is rolled back with it.
+var errNoRowMatched = errors.New("no row matched")
+
+// Create inserts a new task and its event in one transaction.
+func (s *TaskStore) Create(ctx context.Context, t task.Task, e task.Event) error {
+	ctx, cancel := context.WithTimeout(ctx, s.queryTimeout)
+	defer cancel()
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, insertTaskSQL, insertArgs(t)...); err != nil {
+			return fmt.Errorf("insert task: %w", err)
+		}
+		return insertEvent(ctx, tx, e)
+	})
+}
+
+// CreateIdempotent reserves the key and inserts the task and its event in one
+// transaction. A replay inserts neither task nor event.
 //
 // The reservation row is inserted complete (it already contains the task
 // snapshot), so no incomplete reservation can ever be committed. A concurrent
@@ -62,7 +86,7 @@ func (s *TaskStore) Create(ctx context.Context, t task.Task) error {
 // and the follow-up SELECT (a new statement under READ COMMITTED) sees the
 // committed row. If the winner rolls back, the waiter's insert succeeds and it
 // becomes the winner.
-func (s *TaskStore) CreateIdempotent(ctx context.Context, t task.Task, operation, key string, requestHash []byte) (task.IdempotentCreate, error) {
+func (s *TaskStore) CreateIdempotent(ctx context.Context, t task.Task, e task.Event, operation, key string, requestHash []byte) (task.IdempotentCreate, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.queryTimeout)
 	defer cancel()
 
@@ -84,6 +108,9 @@ func (s *TaskStore) CreateIdempotent(ctx context.Context, t task.Task, operation
 		if tag.RowsAffected() == 1 {
 			if _, err := tx.Exec(ctx, insertTaskSQL, insertArgs(t)...); err != nil {
 				return fmt.Errorf("insert task: %w", err)
+			}
+			if err := insertEvent(ctx, tx, e); err != nil {
+				return err
 			}
 			result = task.IdempotentCreate{Task: t, RequestHash: requestHash}
 			return nil
@@ -150,6 +177,13 @@ func (s *TaskStore) List(ctx context.Context, workspaceID uuid.UUID, f task.List
 	if f.AssigneeID != nil {
 		add("assignee_id", *f.AssigneeID)
 	}
+	if f.After != nil {
+		// Keyset predicate matching ORDER BY created_at DESC, id DESC. The row
+		// comparison is usable as an index condition on the
+		// (workspace_id[, filter], created_at DESC, id DESC) indexes.
+		args = append(args, f.After.CreatedAt, f.After.ID)
+		where = append(where, "(created_at, id) < ($"+strconv.Itoa(len(args)-1)+", $"+strconv.Itoa(len(args))+")")
+	}
 	args = append(args, f.Limit, f.Offset)
 	query := `SELECT ` + taskColumns + ` FROM tasks WHERE ` + strings.Join(where, " AND ") +
 		` ORDER BY created_at DESC, id DESC LIMIT $` + strconv.Itoa(len(args)-1) + ` OFFSET $` + strconv.Itoa(len(args))
@@ -165,41 +199,61 @@ func (s *TaskStore) List(ctx context.Context, workspaceID uuid.UUID, f task.List
 	return tasks, nil
 }
 
-// UpdateIfVersion writes the mutable fields of t if the stored version matches.
-func (s *TaskStore) UpdateIfVersion(ctx context.Context, t task.Task, expectedVersion int) (task.Task, error) {
+// UpdateIfVersion writes the mutable fields of t and records e in one
+// transaction if the stored version matches. When no row matches, the
+// transaction is rolled back (no event) and missOrStale classifies the miss.
+func (s *TaskStore) UpdateIfVersion(ctx context.Context, t task.Task, expectedVersion int, e task.Event) (task.Task, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.queryTimeout)
 	defer cancel()
-	row := s.pool.QueryRow(ctx, `
-		UPDATE tasks SET
-			title = $4, description = $5, assignee_id = $6, status = $7,
-			priority = $8, due_at = $9, version = version + 1, updated_at = $10
-		WHERE id = $1 AND workspace_id = $2 AND version = $3
-		RETURNING `+taskColumns,
-		t.ID, t.WorkspaceID, expectedVersion,
-		t.Title, t.Description, t.AssigneeID, string(t.Status), string(t.Priority), t.DueAt, t.UpdatedAt)
-	updated, err := scanTask(row)
-	if errors.Is(err, pgx.ErrNoRows) {
+	var updated task.Task
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		row := tx.QueryRow(ctx, `
+			UPDATE tasks SET
+				title = $4, description = $5, assignee_id = $6, status = $7,
+				priority = $8, due_at = $9, version = version + 1, updated_at = $10
+			WHERE id = $1 AND workspace_id = $2 AND version = $3
+			RETURNING `+taskColumns,
+			t.ID, t.WorkspaceID, expectedVersion,
+			t.Title, t.Description, t.AssigneeID, string(t.Status), string(t.Priority), t.DueAt, t.UpdatedAt)
+		var err error
+		updated, err = scanTask(row)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNoRowMatched
+		}
+		if err != nil {
+			return fmt.Errorf("update task: %w", err)
+		}
+		return insertEvent(ctx, tx, e)
+	})
+	if errors.Is(err, errNoRowMatched) {
 		return task.Task{}, s.missOrStale(ctx, t.WorkspaceID, t.ID)
 	}
 	if err != nil {
-		return task.Task{}, fmt.Errorf("update task: %w", err)
+		return task.Task{}, err
 	}
 	return updated, nil
 }
 
-// DeleteIfVersion hard-deletes the task if the stored version matches.
-func (s *TaskStore) DeleteIfVersion(ctx context.Context, workspaceID, id uuid.UUID, expectedVersion int) error {
+// DeleteIfVersion hard-deletes the task and records e in one transaction if
+// the stored version matches; otherwise it writes nothing.
+func (s *TaskStore) DeleteIfVersion(ctx context.Context, workspaceID, id uuid.UUID, expectedVersion int, e task.Event) error {
 	ctx, cancel := context.WithTimeout(ctx, s.queryTimeout)
 	defer cancel()
-	tag, err := s.pool.Exec(ctx,
-		`DELETE FROM tasks WHERE id = $1 AND workspace_id = $2 AND version = $3`, id, workspaceID, expectedVersion)
-	if err != nil {
-		return fmt.Errorf("delete task: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`DELETE FROM tasks WHERE id = $1 AND workspace_id = $2 AND version = $3`, id, workspaceID, expectedVersion)
+		if err != nil {
+			return fmt.Errorf("delete task: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return errNoRowMatched
+		}
+		return insertEvent(ctx, tx, e)
+	})
+	if errors.Is(err, errNoRowMatched) {
 		return s.missOrStale(ctx, workspaceID, id)
 	}
-	return nil
+	return err
 }
 
 // missOrStale distinguishes an absent task from a stale version after a

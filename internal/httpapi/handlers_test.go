@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,7 +18,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 
+	"actionflow/internal/metrics"
 	"actionflow/internal/task"
 )
 
@@ -28,24 +32,27 @@ const (
 
 // memStore is an in-memory task.Store for transport tests. It does not try to
 // prove database concurrency guarantees; integration tests cover those.
+// Committed events are recorded in events.
 type memStore struct {
-	mu    sync.Mutex
-	tasks map[uuid.UUID]task.Task
-	keys  map[string]task.IdempotentCreate
+	mu     sync.Mutex
+	tasks  map[uuid.UUID]task.Task
+	keys   map[string]task.IdempotentCreate
+	events []task.Event
 }
 
 func newMemStore() *memStore {
 	return &memStore{tasks: map[uuid.UUID]task.Task{}, keys: map[string]task.IdempotentCreate{}}
 }
 
-func (m *memStore) Create(_ context.Context, t task.Task) error {
+func (m *memStore) Create(_ context.Context, t task.Task, e task.Event) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.tasks[t.ID] = t
+	m.events = append(m.events, e)
 	return nil
 }
 
-func (m *memStore) CreateIdempotent(_ context.Context, t task.Task, op, key string, h []byte) (task.IdempotentCreate, error) {
+func (m *memStore) CreateIdempotent(_ context.Context, t task.Task, e task.Event, op, key string, h []byte) (task.IdempotentCreate, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := t.WorkspaceID.String() + "/" + op + "/" + key
@@ -54,6 +61,7 @@ func (m *memStore) CreateIdempotent(_ context.Context, t task.Task, op, key stri
 		return rec, nil
 	}
 	m.tasks[t.ID] = t
+	m.events = append(m.events, e)
 	m.keys[k] = task.IdempotentCreate{Task: t, RequestHash: h}
 	return m.keys[k], nil
 }
@@ -71,16 +79,38 @@ func (m *memStore) Get(_ context.Context, ws, id uuid.UUID) (task.Task, error) {
 func (m *memStore) List(_ context.Context, ws uuid.UUID, f task.ListFilter) ([]task.Task, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var out []task.Task
+	var all []task.Task
 	for _, t := range m.tasks {
-		if t.WorkspaceID == ws && len(out) < f.Limit {
-			out = append(out, t)
+		if t.WorkspaceID != ws ||
+			(f.Status != nil && t.Status != *f.Status) || (f.Priority != nil && t.Priority != *f.Priority) ||
+			(f.MeetingID != nil && (t.MeetingID == nil || *t.MeetingID != *f.MeetingID)) ||
+			(f.AssigneeID != nil && (t.AssigneeID == nil || *t.AssigneeID != *f.AssigneeID)) {
+			continue
 		}
+		all = append(all, t)
 	}
-	return out, nil
+	// created_at DESC, id DESC, like the PostgreSQL store.
+	slices.SortFunc(all, func(a, b task.Task) int {
+		if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
+			return c
+		}
+		return bytes.Compare(b.ID[:], a.ID[:])
+	})
+	if f.After != nil {
+		i := slices.IndexFunc(all, func(t task.Task) bool {
+			c := f.After.CreatedAt.Compare(t.CreatedAt)
+			return c > 0 || (c == 0 && bytes.Compare(t.ID[:], f.After.ID[:]) < 0)
+		})
+		if i < 0 {
+			i = len(all)
+		}
+		all = all[i:]
+	}
+	all = all[min(f.Offset, len(all)):]
+	return all[:min(f.Limit, len(all))], nil
 }
 
-func (m *memStore) UpdateIfVersion(_ context.Context, t task.Task, expected int) (task.Task, error) {
+func (m *memStore) UpdateIfVersion(_ context.Context, t task.Task, expected int, e task.Event) (task.Task, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cur, ok := m.tasks[t.ID]
@@ -91,10 +121,11 @@ func (m *memStore) UpdateIfVersion(_ context.Context, t task.Task, expected int)
 		return task.Task{}, task.ErrVersionMismatch
 	}
 	m.tasks[t.ID] = t
+	m.events = append(m.events, e)
 	return t, nil
 }
 
-func (m *memStore) DeleteIfVersion(_ context.Context, ws, id uuid.UUID, expected int) error {
+func (m *memStore) DeleteIfVersion(_ context.Context, ws, id uuid.UUID, expected int, e task.Event) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cur, ok := m.tasks[id]
@@ -105,6 +136,7 @@ func (m *memStore) DeleteIfVersion(_ context.Context, ws, id uuid.UUID, expected
 		return task.ErrVersionMismatch
 	}
 	delete(m.tasks, id)
+	m.events = append(m.events, e)
 	return nil
 }
 
@@ -114,13 +146,23 @@ func (f pingFunc) Ping(ctx context.Context) error { return f(ctx) }
 
 func newTestHandler(t *testing.T, db Pinger) *Handler {
 	t.Helper()
+	h, _ := newInstrumentedHandler(t, db)
+	return h
+}
+
+// newInstrumentedHandler also returns the handler's own metrics registry.
+func newInstrumentedHandler(t *testing.T, db Pinger) (*Handler, *prometheus.Registry) {
+	t.Helper()
 	if db == nil {
 		db = pingFunc(func(context.Context) error { return nil })
 	}
 	now := func() time.Time { return time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC) }
 	svc := task.NewService(newMemStore(), now, uuid.New)
-	return NewHandler(svc, DevHeaderAuthenticator{}, db, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	reg := prometheus.NewRegistry()
+	return NewHandler(svc, DevHeaderAuthenticator{}, db, discardLog(), metrics.NewHTTP(reg)), reg
 }
+
+func discardLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 type req struct {
 	method, path, body string
@@ -353,7 +395,7 @@ func TestListQueryValidation(t *testing.T) {
 	}
 
 	rec := do(t, h, req{method: "GET", path: "/v1/tasks"})
-	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"items":[],"limit":20,"offset":0,"has_more":false}` {
+	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"items":[],"limit":20,"offset":0,"has_more":false,"next_cursor":null}` {
 		t.Fatalf("empty list: %d %s", rec.Code, rec.Body)
 	}
 	rec = do(t, h, req{method: "GET", path: "/v1/tasks?limit=100&offset=10000&status=pending&priority=low&meeting_id=" + testMeetID})
@@ -492,7 +534,7 @@ func TestCustomAuthenticatorErrors(t *testing.T) {
 	for _, tc := range tests {
 		svc := task.NewService(newMemStore(), time.Now, uuid.New)
 		h := NewHandler(svc, authFunc(func(*http.Request) (uuid.UUID, error) { return uuid.Nil, tc.err }),
-			pingFunc(func(context.Context) error { return nil }), slog.New(slog.NewTextHandler(io.Discard, nil)))
+			pingFunc(func(context.Context) error { return nil }), discardLog(), metrics.NewHTTP(prometheus.NewRegistry()))
 		rec := do(t, h, req{method: "GET", path: "/v1/tasks"})
 		if rec.Code != tc.status {
 			t.Errorf("%v: status %d, want %d", tc.err, rec.Code, tc.status)
@@ -505,7 +547,7 @@ func TestCustomAuthenticatorErrors(t *testing.T) {
 
 func TestStatusRecorderSupportsResponseController(t *testing.T) {
 	var flushErr error
-	h := withObservability(slog.New(slog.NewTextHandler(io.Discard, nil)), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	h := withObservability(discardLog(), metrics.NewHTTP(prometheus.NewRegistry()), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		flushErr = http.NewResponseController(w).Flush()
 	}))
 	rec := httptest.NewRecorder()
