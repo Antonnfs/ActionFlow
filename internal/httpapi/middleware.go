@@ -7,7 +7,10 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"strings"
 	"time"
+
+	"actionflow/internal/metrics"
 )
 
 type requestIDKey struct{}
@@ -42,10 +45,25 @@ func (s *statusRecorder) Write(b []byte) (int, error) {
 // Unwrap exposes the underlying writer to http.ResponseController.
 func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
-// withObservability assigns a request ID, recovers panics and writes one
-// structured log line per request. It never logs bodies, task content,
-// query strings or credentials.
-func withObservability(log *slog.Logger, next http.Handler) http.Handler {
+// unmatchedRoute labels requests that matched no API route (the catch-all 404).
+const unmatchedRoute = "unmatched"
+
+// routeLabel turns the ServeMux pattern that served a request into a bounded
+// label: the pattern's path ("/v1/tasks/{id}"), never the raw request path.
+func routeLabel(pattern string) string {
+	if _, path, ok := strings.Cut(pattern, " "); ok {
+		pattern = path
+	}
+	if pattern == "" || pattern == "/" {
+		return unmatchedRoute
+	}
+	return pattern
+}
+
+// withObservability assigns a request ID, recovers panics, writes one
+// structured log line per request and records request metrics. It never logs
+// bodies, task content, query strings or credentials.
+func withObservability(log *slog.Logger, m *metrics.HTTP, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		id := r.Header.Get("X-Request-ID")
@@ -72,12 +90,17 @@ func withObservability(log *slog.Logger, next http.Handler) http.Handler {
 			if status == 0 {
 				status = http.StatusOK
 			}
+			// ServeMux sets r.Pattern on this request when it routes it.
+			route := routeLabel(r.Pattern)
+			elapsed := time.Since(start)
+			m.ObserveRequest(r.Method, route, status, elapsed)
 			log.InfoContext(r.Context(), "request",
 				"request_id", id,
 				"method", r.Method,
 				"path", r.URL.Path,
+				"route", route,
 				"status", status,
-				"duration_ms", time.Since(start).Milliseconds(),
+				"duration_ms", elapsed.Milliseconds(),
 			)
 		}()
 		next.ServeHTTP(rec, r)

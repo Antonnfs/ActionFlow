@@ -8,6 +8,6 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/actionflow ./cmd/a
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/actionflow /actionflow
 USER nonroot:nonroot
-EXPOSE 8080
+EXPOSE 8080 9090
 ENTRYPOINT ["/actionflow"]
 CMD ["serve"]

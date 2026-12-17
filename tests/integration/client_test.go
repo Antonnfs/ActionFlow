@@ -43,10 +43,11 @@ type taskJSON struct {
 }
 
 type listJSON struct {
-	Items   []taskJSON `json:"items"`
-	Limit   int        `json:"limit"`
-	Offset  int        `json:"offset"`
-	HasMore bool       `json:"has_more"`
+	Items      []taskJSON `json:"items"`
+	Limit      int        `json:"limit"`
+	Offset     int        `json:"offset"`
+	HasMore    bool       `json:"has_more"`
+	NextCursor *string    `json:"next_cursor"`
 }
 
 // call performs a request as workspace ws and fails the test on transport

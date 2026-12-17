@@ -44,3 +44,16 @@ jobs:
         run: make test-integration-run
       - name: Docker build
         run: docker build -t actionflow:ci .
+
+  e2e:
+    # Black-box tests against the Docker image and the Compose stack
+    # (isolated project `actionflow-e2e`; torn down by the script).
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: End-to-end tests
+        run: make e2e

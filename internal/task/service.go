@@ -21,6 +21,13 @@ const (
 	MaxListOffset    = 10000
 )
 
+// Position is a keyset position in the list order (created_at DESC, id DESC):
+// the sort key of the last task of a page.
+type Position struct {
+	CreatedAt time.Time
+	ID        uuid.UUID
+}
+
 // ListFilter selects tasks within a workspace. Nil fields do not filter.
 type ListFilter struct {
 	Status     *Status
@@ -29,6 +36,9 @@ type ListFilter struct {
 	AssigneeID *uuid.UUID
 	Limit      int
 	Offset     int
+	// After, when set, selects only tasks strictly after this position in the
+	// list order (keyset pagination). It cannot be combined with Offset.
+	After *Position
 }
 
 func (f ListFilter) validate() error {
@@ -39,6 +49,14 @@ func (f ListFilter) validate() error {
 	if f.Offset < 0 || f.Offset > MaxListOffset {
 		verr.Add("offset", fmt.Sprintf("must be between 0 and %d", MaxListOffset))
 	}
+	if f.After != nil {
+		if f.Offset != 0 {
+			verr.Add("offset", "must not be combined with a cursor")
+		}
+		if f.After.ID == uuid.Nil || f.After.CreatedAt.IsZero() {
+			verr.Add("cursor", "is not a valid list position")
+		}
+	}
 	return verr.OrNil()
 }
 
@@ -48,6 +66,9 @@ type Page struct {
 	Limit   int
 	Offset  int
 	HasMore bool
+	// Next is the position of the last item when HasMore is true, else nil.
+	// Passing it as ListFilter.After (with the same filters) yields the next page.
+	Next *Position
 }
 
 // IdempotentCreate is the outcome of a keyed create.
@@ -61,20 +82,30 @@ type IdempotentCreate struct {
 
 // Store is the persistence port required by Service. Every method is scoped
 // by workspace; implementations must guarantee the atomicity described below.
+//
+// Mutating methods receive the domain event describing the change and must
+// persist it in the same transaction as the change (transactional outbox):
+// the event is stored if and only if the mutation commits. No event may be
+// stored when the mutation is rejected (no row matched, conflict, constraint
+// violation) or when a keyed create is replayed.
 type Store interface {
-	Create(ctx context.Context, t Task) error
-	// CreateIdempotent atomically reserves (workspace, operation, key) and inserts t.
-	// If the key already exists it returns the stored snapshot with Replayed=true
-	// and creates nothing.
-	CreateIdempotent(ctx context.Context, t Task, operation, key string, requestHash []byte) (IdempotentCreate, error)
+	// Create inserts t and records e atomically.
+	Create(ctx context.Context, t Task, e Event) error
+	// CreateIdempotent atomically reserves (workspace, operation, key), inserts t
+	// and records e. If the key already exists it returns the stored snapshot
+	// with Replayed=true and creates nothing: no task and no event.
+	CreateIdempotent(ctx context.Context, t Task, e Event, operation, key string, requestHash []byte) (IdempotentCreate, error)
 	Get(ctx context.Context, workspaceID, id uuid.UUID) (Task, error)
-	// List returns at most f.Limit rows ordered by created_at DESC, id DESC.
+	// List returns at most f.Limit rows ordered by created_at DESC, id DESC,
+	// starting strictly after f.After when it is set.
 	List(ctx context.Context, workspaceID uuid.UUID, f ListFilter) ([]Task, error)
-	// UpdateIfVersion persists t only if the stored version equals expectedVersion.
-	// Returns ErrNotFound or ErrVersionMismatch when no row matched.
-	UpdateIfVersion(ctx context.Context, t Task, expectedVersion int) (Task, error)
-	// DeleteIfVersion deletes the task only if the stored version equals expectedVersion.
-	DeleteIfVersion(ctx context.Context, workspaceID, id uuid.UUID, expectedVersion int) error
+	// UpdateIfVersion persists t and records e only if the stored version
+	// equals expectedVersion. Returns ErrNotFound or ErrVersionMismatch when no
+	// row matched; then nothing is written.
+	UpdateIfVersion(ctx context.Context, t Task, expectedVersion int, e Event) (Task, error)
+	// DeleteIfVersion deletes the task and records e only if the stored
+	// version equals expectedVersion; otherwise it behaves like UpdateIfVersion.
+	DeleteIfVersion(ctx context.Context, workspaceID, id uuid.UUID, expectedVersion int, e Event) error
 }
 
 // Service implements the task use cases.
@@ -98,8 +129,9 @@ func (s *Service) Create(ctx context.Context, workspaceID uuid.UUID, params Crea
 		return Task{}, false, err
 	}
 	t = newFromNormalized(s.newID(), workspaceID, normalized, s.now())
+	event := NewTaskCreated(s.newID(), t)
 	if idempotencyKey == "" {
-		if err := s.store.Create(ctx, t); err != nil {
+		if err := s.store.Create(ctx, t, event); err != nil {
 			return Task{}, false, err
 		}
 		return t, false, nil
@@ -109,7 +141,8 @@ func (s *Service) Create(ctx context.Context, workspaceID uuid.UUID, params Crea
 	if err != nil {
 		return Task{}, false, err
 	}
-	res, err := s.store.CreateIdempotent(ctx, t, OperationCreate, idempotencyKey, hash)
+	// On replay the store discards t and event: a replay records no event.
+	res, err := s.store.CreateIdempotent(ctx, t, event, OperationCreate, idempotencyKey, hash)
 	if err != nil {
 		return Task{}, false, err
 	}
@@ -125,13 +158,19 @@ func (s *Service) Get(ctx context.Context, workspaceID, id uuid.UUID) (Task, err
 }
 
 // List returns a page of tasks. A zero Limit means DefaultListLimit; Limit
-// above MaxListLimit or Offset outside [0, MaxListOffset] is a ValidationError.
+// above MaxListLimit, Offset outside [0, MaxListOffset] or an After position
+// combined with a non-zero Offset is a ValidationError. Results are always
+// scoped to workspaceID, whatever position is given.
 func (s *Service) List(ctx context.Context, workspaceID uuid.UUID, f ListFilter) (Page, error) {
 	if f.Limit == 0 {
 		f.Limit = DefaultListLimit
 	}
 	if err := f.validate(); err != nil {
 		return Page{}, err
+	}
+	if f.After != nil {
+		after := Position{CreatedAt: NormalizeTime(f.After.CreatedAt), ID: f.After.ID}
+		f.After = &after
 	}
 	limit := f.Limit
 	f.Limit = limit + 1 // fetch one extra row to derive HasMore
@@ -143,6 +182,8 @@ func (s *Service) List(ctx context.Context, workspaceID uuid.UUID, f ListFilter)
 	if len(items) > limit {
 		page.Items = items[:limit]
 		page.HasMore = true
+		last := page.Items[limit-1]
+		page.Next = &Position{CreatedAt: last.CreatedAt, ID: last.ID}
 	}
 	return page, nil
 }
@@ -165,13 +206,15 @@ func (s *Service) Update(ctx context.Context, workspaceID, id uuid.UUID, expecte
 		return Task{}, err
 	}
 	// The conditional write is the real guard; the check above only gives an
-	// early, cheaper answer.
-	return s.store.UpdateIfVersion(ctx, next, expectedVersion)
+	// early, cheaper answer. The event is only stored if that write succeeds.
+	return s.store.UpdateIfVersion(ctx, next, expectedVersion, NewTaskUpdated(s.newID(), next, p))
 }
 
-// Delete hard-deletes a task if expectedVersion is current.
+// Delete hard-deletes a task if expectedVersion is current, recording a
+// TaskDeleted event for the deleted version.
 func (s *Service) Delete(ctx context.Context, workspaceID, id uuid.UUID, expectedVersion int) error {
-	return s.store.DeleteIfVersion(ctx, workspaceID, id, expectedVersion)
+	event := NewTaskDeleted(s.newID(), workspaceID, id, expectedVersion, s.now())
+	return s.store.DeleteIfVersion(ctx, workspaceID, id, expectedVersion, event)
 }
 
 // hashInput is the deterministic, typed representation of a normalized create

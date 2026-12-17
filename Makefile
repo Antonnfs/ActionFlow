@@ -2,7 +2,7 @@ DB_PORT ?= 5433
 TEST_DB  ?= actionflow_test
 TEST_DATABASE_URL ?= postgres://actionflow:actionflow@127.0.0.1:$(DB_PORT)/$(TEST_DB)?sslmode=disable
 
-.PHONY: up down logs migrate fmt fmt-check vet test test-integration test-integration-run build check demo test-db
+.PHONY: up down logs migrate fmt fmt-check vet test test-integration test-integration-run build check demo test-db e2e
 
 ## up: build and start db, run migrations, start the API on :8080
 up:
@@ -28,6 +28,7 @@ fmt-check:
 vet:
 	go vet ./...
 	go vet -tags=integration ./tests/...
+	go vet -tags=e2e ./tests/...
 
 ## test: unit and transport tests (no Docker required)
 test:
@@ -49,6 +50,12 @@ test-integration-run:
 
 build:
 	CGO_ENABLED=0 go build -trimpath -o bin/actionflow ./cmd/api
+
+## e2e: build the image, start an isolated Compose project (actionflow-e2e on ports
+## 18080/19090/15433), run the black-box e2e tests and the demo against it, then
+## remove that project (`down -v`). Never touches the default `actionflow` project.
+e2e:
+	./scripts/e2e.sh
 
 ## check: everything CI runs
 check: fmt-check vet test build test-integration

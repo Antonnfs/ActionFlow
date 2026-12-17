@@ -179,6 +179,9 @@ func TestConcurrentUpdatesSameVersion(t *testing.T) {
 	if final.Version != 2 {
 		t.Fatalf("final version = %d, want 2", final.Version)
 	}
+	if n := countEvents(t, a.pool, ws, task.EventTaskUpdated); n != 1 {
+		t.Fatalf("TaskUpdated events = %d, want exactly 1 (only the winner)", n)
+	}
 }
 
 func TestIdempotentCreate(t *testing.T) {
@@ -249,6 +252,9 @@ func TestConcurrentIdempotentCreate(t *testing.T) {
 	if n := countRows(t, a.pool, "SELECT count(*) FROM idempotency_keys WHERE workspace_id = $1", ws); n != 1 {
 		t.Fatalf("idempotency records = %d, want 1", n)
 	}
+	if n := countEvents(t, a.pool, ws, ""); n != 1 {
+		t.Fatalf("outbox events = %d, want exactly 1 (replays record none)", n)
+	}
 }
 
 // TestIdempotencyRollbackLeavesNoReservation forces the task insert to fail
@@ -264,13 +270,17 @@ func TestIdempotencyRollbackLeavesNoReservation(t *testing.T) {
 		Status: task.StatusPending, Priority: task.PriorityNormal, Source: task.SourceManual,
 		Version: 1, CreatedAt: now, UpdatedAt: now,
 	}
-	_, err := a.store.CreateIdempotent(context.Background(), invalid, task.OperationCreate, "rollback-key", []byte("hash"))
+	_, err := a.store.CreateIdempotent(context.Background(), invalid, task.NewTaskCreated(uuid.New(), invalid),
+		task.OperationCreate, "rollback-key", []byte("hash"))
 	expectCheckViolation(t, err)
 	if n := countRows(t, a.pool, "SELECT count(*) FROM idempotency_keys WHERE workspace_id = $1", wsID); n != 0 {
 		t.Fatalf("orphan reservation left behind: %d rows", n)
 	}
 	if n := countRows(t, a.pool, "SELECT count(*) FROM tasks WHERE workspace_id = $1", wsID); n != 0 {
 		t.Fatalf("task row left behind: %d rows", n)
+	}
+	if n := countEvents(t, a.pool, ws, ""); n != 0 {
+		t.Fatalf("outbox event left behind: %d rows", n)
 	}
 	// The key is free again: a valid request with it succeeds.
 	expectStatus(t, a.call(t, "POST", "/v1/tasks", ws, `{"title":"ok"}`, "Idempotency-Key", "rollback-key"), http.StatusCreated)
@@ -296,8 +306,12 @@ func TestDatabaseConstraints(t *testing.T) {
 		tk.ID = uuid.New()
 		mutate(&tk)
 		t.Run(name, func(t *testing.T) {
-			expectCheckViolation(t, a.store.Create(context.Background(), tk))
+			expectCheckViolation(t, a.store.Create(context.Background(), tk, task.NewTaskCreated(uuid.New(), tk)))
 		})
+	}
+	// Every insert failed, so every transaction rolled back its event too.
+	if n := countEvents(t, a.pool, ws.String(), ""); n != 0 {
+		t.Fatalf("outbox events after failed creates: %d, want 0", n)
 	}
 }
 
