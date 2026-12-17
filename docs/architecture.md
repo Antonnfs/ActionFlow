@@ -54,4 +54,5 @@ Nothing is published today.
 plan (approved by the developer), wrote code, tests and docs, ran fmt/vet/tests/build,
 the demo and mutation checks, and fixed AI review findings. The developer directed
 the review pass and approved PR #1 (CI passed). P2 (outbox, cursor pagination,
-metrics) followed the developer's design decisions; see [ai-usage.md](ai-usage.md).
+metrics) followed the developer's design decisions and was approved in PR #2; see
+[ai-usage.md](ai-usage.md).

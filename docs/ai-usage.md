@@ -267,7 +267,7 @@ the database stopped is not exercised at E2E level (covered by unit tests).
   GitHub does not allow an author to approve their own PR, so the approval is recorded
   as a PR comment rather than a formal GitHub review. No reviewer other than the
   developer was involved.
-- The P2 work (section 5) had not been reviewed by the developer when this entry was
-  written.
-- The end-to-end tests (section 6) had not been reviewed by the developer when that
-  entry was written.
+- On 2026-12-17 the developer reviewed PR #2 (the P2 work in section 5 and the
+  end-to-end tests in section 6) and approved it for merge into `main` after CI,
+  including the new `e2e` job, passed. As with PR #1, the approval is recorded as a PR
+  comment, and no reviewer other than the developer was involved.
