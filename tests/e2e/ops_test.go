@@ -192,6 +192,20 @@ func TestMetrics(t *testing.T) {
 		}
 	}
 
+	// The retention job runs once at startup with the default policy (30 and
+	// 90 days), so the deployed container has already completed a run.
+	t.Run("retention job ran at startup", func(t *testing.T) {
+		if got := after[`actionflow_retention_runs_total{outcome="success"}`]; got < 1 {
+			t.Errorf("retention successful runs = %v, want >= 1", got)
+		}
+		if got := after[`actionflow_retention_runs_total{outcome="error"}`]; got != 0 {
+			t.Errorf("retention failed runs = %v, want 0", got)
+		}
+		if got := after["actionflow_retention_last_success_timestamp_seconds"]; got <= 0 {
+			t.Errorf("retention last success timestamp = %v", got)
+		}
+	})
+
 	t.Run("metrics port serves only /metrics", func(t *testing.T) {
 		for _, p := range []string{"/v1/tasks", "/v1/tasks/" + c.ID, "/health/ready"} {
 			r := call(t, req{Method: "GET", URL: metricsURL + p, Workspace: ws})

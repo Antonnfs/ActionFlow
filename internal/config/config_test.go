@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestLoad(t *testing.T) {
@@ -63,6 +64,45 @@ func TestLoadMetricsAddr(t *testing.T) {
 			}
 			if err == nil && cfg.MetricsAddr != tc.want {
 				t.Fatalf("MetricsAddr = %q, want %q", cfg.MetricsAddr, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadRetention(t *testing.T) {
+	tests := []struct {
+		name                               string
+		idem, outbox, interval             string
+		wantIdem, wantOutbox, wantInterval time.Duration
+		wantErr                            bool
+	}{
+		{"defaults", "", "", "", 720 * time.Hour, 2160 * time.Hour, time.Hour, false},
+		{"explicit", "48h", "168h", "15m", 48 * time.Hour, 168 * time.Hour, 15 * time.Minute, false},
+		{"interval 0 disables the job", "", "", "0", 720 * time.Hour, 2160 * time.Hour, 0, false},
+		{"minimum is one hour", "1h", "1h", "", time.Hour, time.Hour, time.Hour, false},
+		{"1m is a minute, not a month", "1m", "", "", 0, 0, 0, true},
+		{"outbox below minimum", "", "59m", "", 0, 0, 0, true},
+		{"no day unit", "30d", "", "", 0, 0, 0, true},
+		{"unparseable outbox", "", "soon", "", 0, 0, 0, true},
+		{"negative interval", "", "", "-1h", 0, 0, 0, true},
+		{"unparseable interval", "", "", "hourly", 0, 0, 0, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://x")
+			t.Setenv("IDEMPOTENCY_RETENTION", tc.idem)
+			t.Setenv("OUTBOX_RETENTION", tc.outbox)
+			t.Setenv("RETENTION_INTERVAL", tc.interval)
+			cfg, err := Load(false)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
+			}
+			if err != nil {
+				return
+			}
+			if cfg.IdempotencyRetention != tc.wantIdem || cfg.OutboxRetention != tc.wantOutbox || cfg.RetentionInterval != tc.wantInterval {
+				t.Fatalf("got %s/%s/%s, want %s/%s/%s", cfg.IdempotencyRetention, cfg.OutboxRetention, cfg.RetentionInterval,
+					tc.wantIdem, tc.wantOutbox, tc.wantInterval)
 			}
 		})
 	}
