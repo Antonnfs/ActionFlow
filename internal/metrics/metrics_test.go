@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -116,5 +117,33 @@ func TestMethodLabelIsBounded(t *testing.T) {
 		if got := methodLabel(in); got != want {
 			t.Errorf("methodLabel(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestRetentionRecordsOutcomes(t *testing.T) {
+	reg := prometheus.NewPedanticRegistry()
+	m := NewRetention(reg)
+	m.now = func() time.Time { return time.Unix(1_800_000_000, 0) }
+
+	m.ObserveRetentionRun(3, 5, false, nil)
+	m.ObserveRetentionRun(0, 0, true, nil)
+	m.ObserveRetentionRun(2, 0, false, errors.New("boom")) // partial deletes still count
+
+	expected := `
+# HELP actionflow_retention_deleted_rows_total Rows deleted by the retention job, by table.
+# TYPE actionflow_retention_deleted_rows_total counter
+actionflow_retention_deleted_rows_total{table="idempotency_keys"} 5
+actionflow_retention_deleted_rows_total{table="outbox_events"} 5
+# HELP actionflow_retention_last_success_timestamp_seconds Unix time of the last successful retention run; alert if it stops advancing.
+# TYPE actionflow_retention_last_success_timestamp_seconds gauge
+actionflow_retention_last_success_timestamp_seconds 1.8e+09
+# HELP actionflow_retention_runs_total Retention job runs by outcome: success, skipped (another instance was purging) or error.
+# TYPE actionflow_retention_runs_total counter
+actionflow_retention_runs_total{outcome="error"} 1
+actionflow_retention_runs_total{outcome="skipped"} 1
+actionflow_retention_runs_total{outcome="success"} 1
+`
+	if err := testutil.GatherAndCompare(reg, strings.NewReader(expected)); err != nil {
+		t.Fatal(err)
 	}
 }

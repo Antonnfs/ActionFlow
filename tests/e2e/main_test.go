@@ -10,8 +10,9 @@
 //
 //	E2E_BASE_URL         API base URL (required; the suite fails without it)
 //	E2E_METRICS_URL      metrics listener base URL (metrics tests skip without it)
-//	E2E_DATABASE_URL     PostgreSQL URL for read-only outbox/schema checks and
-//	                     cleanup of the tests' own workspaces (skips without it)
+//	E2E_DATABASE_URL     PostgreSQL URL for outbox/schema checks, ageing the
+//	                     retention test's own record and cleanup of the tests' own
+//	                     workspaces (skips without it)
 //	E2E_COMPOSE_PROJECT  Compose project name for the restart/shutdown test
 //	                     (skips without it)
 //

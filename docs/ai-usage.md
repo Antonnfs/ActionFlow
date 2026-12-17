@@ -25,7 +25,8 @@ acceptance criteria; separate required from optional; no code before approval.
 
 **Developer decisions:** name the project ActionFlow; init a local Git repo and commit
 locally only; accept the status-code mapping, app-generated timestamps, goose +
-Compose tests, GitHub Actions, and indefinite key retention for the prototype.
+Compose tests, GitHub Actions, and indefinite key retention for the prototype
+(later replaced by a 30-day retention job; see section 7).
 
 ## 2. Implementation
 
@@ -66,7 +67,7 @@ Slices (each committed locally after fmt/vet/build/tests):
   returned the task; SIGTERM logged graceful shutdown; `serve` without `DEV_AUTH=true`
   refused to start.
 - Not verified: the GitHub Actions workflow (no remote/CI run); test coverage (not measured).
-  (CI ran later; see section 4.)
+  (CI ran later, see section 4; coverage was measured in section 7.)
 
 ## 3. Review-fix pass (2026-12-16)
 
@@ -104,7 +105,7 @@ developer renamed it to `.env.example` and committed it.
 **Deferred / not done:** CI actions still use version tags, not SHAs (no SHA was
 verified). Left for human decision: snapshot-based replay instead of the stored
 original response (SPEC §7 deviation) and its missing schema version; idempotency
-retention/erasure (GDPR); UUIDv4 vs v7; control characters in titles; trusting client
+retention/erasure (GDPR; retention decided in section 7, erasure still open); UUIDv4 vs v7; control characters in titles; trusting client
 `X-Request-ID`; `DEV_AUTH` defaulting to true in Compose; API healthcheck on a
 distroless image; an `updated_at >= created_at` CHECK; readiness under pool exhaustion.
 
@@ -115,7 +116,10 @@ distroless image; an `updated_at >= created_at` CHECK; readiness under pool exha
 - Pushed to a private GitHub repository; PR #1 opened from `fix/review-findings`.
 - First GitHub Actions runs (push to `main`, and PR #1) passed every step: format
   check, vet, unit/transport tests, build, integration tests against a PostgreSQL 18.7
-  service container, Docker build.
+  service container, Docker build. PR #1 was merged after the developer's review.
+- PR #2 (`feat/p2`: sections 5 and 6) was opened later the same day. Both CI jobs
+  passed, including the first GitHub run of the new `e2e` job; after the developer's
+  review a docs commit recorded it and PR #2 was merged into `main`.
 
 ## 5. P2: outbox, cursor pagination, metrics (2026-12-17)
 
@@ -181,11 +185,11 @@ commits, no Docker Compose commands); secure defaults; truthful reporting.
   library instead. `docker compose config`, `make up`, the demo script and a Docker
   image build were not run (Compose commands were out of scope for this task).
 - `.env.example` could not be edited (permission settings); `METRICS_PORT=9090`
-  still needs to be added there.
+  still needed to be added there (the developer added it in a separate commit).
 
 **Deferred / not done:** outbox relay/publisher and consumers; retention of outbox
 rows (data-protection decision); tracing; authentication for `/metrics`; CI has not
-run on this branch.
+run on this branch. (Retention was added in section 7; CI ran on PR #2, section 4.)
 
 ## 6. End-to-end tests (2026-12-17)
 
@@ -247,14 +251,62 @@ report doc/behaviour mismatches instead of bending tests; no production-code cha
   rule is only checked once those pass, so a body with a blank title *and* a bad
   enum returns no `/title` pointer. The test initially assumed one combined list; it
   now checks the two rounds separately. Whether to merge them is the developer's
-  decision.
+  decision. (The developer kept the behaviour; it is documented in section 7.)
 - `docker compose start api` also re-runs the one-shot `migrate` service (its
   `depends_on` condition); the second run logged `migrations up to date`.
 
-**Deferred / not done:** the CI `e2e` job has not run on GitHub yet; the stack's built
+**Deferred / not done:** the CI `e2e` job has not run on GitHub yet (it later passed on
+PR #2, section 4); the stack's built
 images (`actionflow-e2e-api`, `actionflow-e2e-migrate`) are kept for layer reuse and
 not removed by `down -v`; no mutation testing of the E2E suite itself; readiness with
 the database stopped is not exercised at E2E level (covered by unit tests).
+
+## 7. Retention, validation and cursor notes (2026-12-17)
+
+**Task (developer):** document the two-pass 422 validation and the unsigned cursor as
+deliberate trade-offs; implement retention with 1 month for idempotency records and
+3 months for outbox events, on branch `feat/retention`.
+
+**Developer decisions:** keep both behaviours as they are; retention periods of 30 days
+(idempotency) and 90 days (outbox). The AI noted that the periods are a data-protection
+decision; the developer set them for the prototype, and the docs ask for confirmation
+by the data-protection owner before production.
+
+**Implemented**
+- `internal/retention`: policy, `Store` port, runner (one purge at start-up, then every
+  `RETENTION_INTERVAL`; errors are logged and retried, never stop the loop).
+- `internal/postgres/retention.go`: batched deletes (1,000 rows per transaction,
+  `FOR UPDATE SKIP LOCKED`), each batch behind `pg_try_advisory_xact_lock` so
+  concurrent replicas skip instead of duplicating work and no lock outlives a
+  transaction. Migration `00004` indexes `outbox_events(occurred_at)`.
+- Configuration `IDEMPOTENCY_RETENTION` (720h), `OUTBOX_RETENTION` (2160h),
+  `RETENTION_INTERVAL` (1h, `0` disables); periods below 1h are rejected so `1m`
+  (a minute, not a month) cannot wipe records. One-shot `actionflow retention`
+  command for external schedulers. Metrics: deleted rows per table, runs by outcome,
+  last success timestamp.
+- Docs: README (configuration, behaviour notes, Retention section, metrics, tests,
+  limitations), architecture trade-offs, Compose passthrough of the three variables,
+  OpenAPI 1.1.1 (keys expire after 30 days by default; the two 422 passes on the
+  validation response). The 30-day key retention deliberately departs from SPEC §7,
+  which let the prototype keep keys indefinitely.
+- Documentation review at the developer's request: stale statements fixed across
+  README, architecture note, OpenAPI and this log (indefinite key retention, CI status
+  of the `e2e` job, "coverage not measured", PR #2 missing from section 4); earlier
+  sections keep their original text with a pointer to where it changed.
+
+**Verification (by the AI, on the developer's machine)**
+- `gofmt`, `go vet` for all three build tags and `go test -race ./...` clean; coverage
+  of `internal/retention` and `internal/config` 100%, `internal/metrics` 96.2%.
+- Integration suite (19 tests, 3 new) passed against a throwaway PostgreSQL 18.7
+  container. Two deliberate mutations (ignoring the purge lock; swapping the two
+  cutoffs) each made the new tests fail.
+- `make e2e` passed: 11 tests, 44 subtests, 0 skipped or failed, including the
+  start-up retention run seen in metrics and `TestRetentionCommand`, which runs the
+  one-shot command from the built image.
+
+**Not done:** immediate erasure of idempotency snapshots when a task is deleted (they
+expire within 30 days); merging the two 422 passes; cursor signing. CI has not run on
+this branch yet.
 
 ## Human review
 
@@ -271,3 +323,5 @@ the database stopped is not exercised at E2E level (covered by unit tests).
   end-to-end tests in section 6) and approved it for merge into `main` after CI,
   including the new `e2e` job, passed. As with PR #1, the approval is recorded as a PR
   comment, and no reviewer other than the developer was involved.
+- The retention work (section 7) had not been reviewed by the developer when that
+  entry was written.

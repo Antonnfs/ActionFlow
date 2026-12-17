@@ -9,9 +9,9 @@ CREATE INDEX tasks_workspace_assignee_created_idx
     ON tasks (workspace_id, assignee_id, created_at DESC, id DESC)
     WHERE assignee_id IS NOT NULL;
 
--- Supports a future retention/TTL job (DELETE ... WHERE created_at < cutoff)
--- for idempotency records. No retention policy is implemented yet; its length
--- and the erasure of task snapshots are a data-protection decision.
+-- Supports the retention job (DELETE ... WHERE created_at < cutoff) for
+-- idempotency records; see internal/postgres/retention.go. (Comment updated
+-- after the job was added; the SQL is unchanged.)
 CREATE INDEX idempotency_keys_created_idx
     ON idempotency_keys (created_at);
 

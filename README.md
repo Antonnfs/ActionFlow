@@ -1,8 +1,17 @@
 # ActionFlow — Meeting Action Items Service
 
-A small, independently deployable REST backend for action items that come out of
-meetings. It is a take-home prototype: Go, PostgreSQL, `net/http`, `pgx/v5`, `slog`.
-No transcription, LLM calls or frontend are included.
+A small backend service in Go with a REST API for managing tasks: action items that
+come out of meetings, created by people or by an AI pipeline. It stores data in
+PostgreSQL, validates every request, is covered by unit, integration and end-to-end
+tests, and is documented in this README. A one-page [architecture note](docs/architecture.md)
+explains how the service scales and how it would integrate with an existing PHP
+monolith and a React frontend, and the [AI development log](docs/ai-usage.md)
+describes how AI tools were used to build it. Beyond the core task, it adds
+optimistic concurrency, idempotent creates, a transactional outbox, cursor
+pagination, Prometheus metrics and data retention.
+
+It is a take-home prototype: Go, PostgreSQL, `net/http`, `pgx/v5`, `slog`. No
+transcription, LLM calls or frontend are included.
 
 - Contract: [api/openapi.yaml](api/openapi.yaml)
 - Architecture note: [docs/architecture.md](docs/architecture.md)
@@ -16,6 +25,8 @@ No transcription, LLM calls or frontend are included.
 - Offset **and** cursor (keyset) pagination with filters.
 - Transactional outbox: thin `TaskCreated` / `TaskUpdated` / `TaskDeleted` events
   written in the same transaction as each mutation (no publisher yet).
+- Retention job: idempotency records deleted after 30 days, outbox events after 90
+  (configurable).
 - Prometheus metrics on a separate port; structured request logs; health endpoints.
 
 > **Security warning.** The only identity adapter is `DEV_AUTH=true`, which trusts the
@@ -45,7 +56,10 @@ clashing with a locally installed PostgreSQL). All are published on 127.0.0.1 on
 Versioned SQL lives in [migrations/](migrations/) and is embedded into the binary.
 They run as a **single, explicit step**: the one-shot `migrate` Compose service
 (`actionflow migrate`) must complete successfully before `api` starts. A PostgreSQL
-advisory lock serialises concurrent runners. Run it manually with `make migrate`.
+advisory lock serialises concurrent runners. Run it manually with `make migrate`
+(needed for an existing local database after pulling new migrations without
+`make up`). Migrations: `00001` schema, `00002` list and retention indexes, `00003`
+outbox, `00004` outbox retention index.
 
 ## Configuration
 
@@ -55,19 +69,23 @@ advisory lock serialises concurrent runners. Run it manually with `make migrate`
 | `HTTP_ADDR` | `:8080` | Listen address. |
 | `DEV_AUTH` | `true` | Must be exactly `true`, otherwise `serve` refuses to start (no identity adapter). |
 | `METRICS_ADDR` | `:9090` (api service) | Optional listen address of the separate Prometheus `/metrics` server. Empty (the binary's default) = no metrics server. Must differ from `HTTP_ADDR`. |
+| `IDEMPOTENCY_RETENTION` | `720h` (30 days) | How long idempotency records are kept. Go duration (`h`, `m`, `s`; there is no day unit); at least `1h`. |
+| `OUTBOX_RETENTION` | `2160h` (90 days) | How long outbox events are kept. Same format and minimum. |
+| `RETENTION_INTERVAL` | `1h` | How often `serve` runs the retention job (also once at startup). `0` disables it; then run `actionflow retention` from an external scheduler. |
 
 Compose also reads `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `DB_PORT`,
-`API_PORT` and `METRICS_PORT` (host port for metrics, default `9090`) from the shell or
-a local `.env` file. The defaults are local-only
-development values, not secrets. To override them, start from the template:
+`API_PORT`, `METRICS_PORT` (host port for metrics, default `9090`) and the three
+retention variables above from the shell or a local `.env` file. The defaults are
+local-only development values, not secrets. To override them, start from the template:
 `cp .env.example .env` (`.env` is git-ignored).
 
 Fixed operational bounds: HTTP read-header 5s / read 10s / write 15s / idle 60s,
 16 KiB headers, 64 KiB bodies, 5s per database call, 2s readiness ping (the
-metrics server uses the same HTTP timeouts). On
-SIGINT/SIGTERM `/health/ready` returns 503 for a 5s drain (so load balancers stop
-routing; liveness stays 200), then the API server and then the metrics server shut
-down gracefully within 15s; a second signal exits immediately. Compose sets `stop_grace_period: 25s` to cover both.
+metrics server uses the same HTTP timeouts). On SIGINT/SIGTERM `/health/ready`
+returns 503 for a 5s drain (so load balancers stop routing; liveness stays 200), then
+the API server and then the metrics server shut down gracefully within 15s; a second
+signal exits immediately. Compose sets `stop_grace_period: 25s` to cover both. The
+retention job stops with the first signal; an interrupted batch rolls back.
 
 ## API examples
 
@@ -115,6 +133,16 @@ Errors are `application/problem+json` (RFC 9457) with `type`, `title`, `status`,
   well-typed but invalid values (UUID/enum/timestamp strings, title length, `null` on
   required fields, empty PATCH, `source=ai` without `meeting_id`). PATCH with
   `meeting_id`/`source` is an unknown field (400) because they are immutable.
+- **422 errors come in two passes.** The HTTP layer first converts strings to typed
+  values (UUIDs, timestamps, `priority`/`source` enums, missing `title`, `null` on
+  required PATCH fields) and answers 422 with *all* of those errors at once. Only a
+  request that passes this step reaches the domain rules (title blank or longer than
+  200 characters, empty PATCH, `source=ai` without `meeting_id`). So a body with a bad
+  `due_at` *and* a blank title first gets only the `due_at` error, and the title error
+  after the client fixes it. This keeps the domain free of HTTP parsing (it only
+  accepts typed values). Clients that build requests programmatically, like the AI
+  pipeline, are hardly affected; merging both passes into one response is a small
+  change if form-style clients need it.
 - **Duplicate JSON fields** (e.g. `{"title":null,"title":"x"}`) are rejected with 400
   rather than silently applying the last one. Field names are matched
   case-insensitively (Go `encoding/json`), so `title` and `TITLE` also count as duplicates.
@@ -134,7 +162,10 @@ Errors are `application/problem+json` (RFC 9457) with `type`, `title`, `status`,
   computed over the *normalized* input (trimmed title, defaults, UTC microsecond
   timestamps), so semantically equal retries match. A replay returns the original 201
   snapshot even after the task was updated or deleted (its ETag `"1"` may then be stale).
-  Failed requests store nothing. Keys are retained indefinitely in this prototype.
+  Failed requests store nothing. Keys are remembered for 30 days by default and then
+  deleted by the retention job (see [Retention](#retention)); SPEC §7 allowed the
+  prototype to keep them indefinitely, but asked for a bounded policy in production,
+  so the bounded policy was built instead.
   Keys must be 1–128 visible ASCII characters (`!`–`~`, no spaces); anything else → 400.
   A replayed response carries `Idempotent-Replayed: true` (absent on the original) and
   is logged as `idempotent replay` with `request_id` and `idempotent_replay=true` (no
@@ -159,9 +190,15 @@ Errors are `application/problem+json` (RFC 9457) with `type`, `title`, `status`,
   - `next_cursor` is returned in both modes whenever `has_more` is true (else
     `null`), so clients can start with a plain first page and then follow it.
   - The cursor is opaque base64url JSON (version, last item's `created_at` and `id`,
-    and a fingerprint of the filters). It is not signed: it holds no secret and
-    every query is still scoped by the caller's workspace, so a foreign cursor can
-    never reveal another workspace's tasks. `cursor` + `offset`, a cursor used with
+    and a fingerprint of the filters). **It is not signed**, so a client can decode
+    and edit it. That is a deliberate trade-off: the cursor only says where to
+    continue, never what the caller may see. Every query is scoped by the caller's
+    workspace, so a foreign or forged cursor can never reveal another workspace's
+    tasks (covered by integration and e2e tests), and an edited position merely
+    starts the page elsewhere, which filters and offset already allow. Signing
+    (an HMAC with a managed, rotated secret) would add proof of origin and cursor
+    expiry; it becomes worthwhile if cursors ever carry sensitive data or the API is
+    exposed beyond the trusted monolith. `cursor` + `offset`, a cursor used with
     different filters, or a malformed, oversized (> 512 bytes), wrong-version or
     tampered cursor → 400. `limit` may change between pages.
   - Unknown or repeated query parameters → 400; `limit` 1–100, `offset` 0–10000. The
@@ -191,9 +228,41 @@ Every successful create, PATCH and DELETE inserts one row into `outbox_events` i
   partial index on unpublished rows (`occurred_at, event_id`) is ready for a future
   at-least-once relay; consumers will then need to be idempotent (dedupe by
   `event_id`, order per task by `version`).
-- **Retention:** outbox rows are kept indefinitely until a relay/retention job exists.
-  They hold no task content but do hold workspace and task IDs; the retention period
-  is a decision for the data-protection owner.
+- **Retention:** outbox rows are deleted 90 days after `occurred_at` by default,
+  published or not (see [Retention](#retention)). A future relay must publish within
+  that window.
+
+## Retention
+
+A retention job deletes stored records once their period has passed:
+
+| Table | Holds | Default period | Age measured from |
+|---|---|---|---|
+| `idempotency_keys` | key, request hash and a snapshot of the created task (including title and description) | 30 days (`IDEMPOTENCY_RETENTION`) | `created_at` |
+| `outbox_events` | thin events: IDs, type, version, changed field names | 90 days (`OUTBOX_RETENTION`) | `occurred_at` |
+
+- **Scheduling:** `serve` runs the job once at startup and then every
+  `RETENTION_INTERVAL` (default 1h). With `RETENTION_INTERVAL=0`, run the one-shot
+  command from cron or a Kubernetes CronJob instead: `actionflow retention`
+  (Compose: `docker compose run --rm migrate retention`).
+- **Safe with several replicas:** each batch deletes at most 1,000 rows in its own
+  short transaction and first takes a PostgreSQL advisory transaction lock
+  (`pg_try_advisory_xact_lock`). If another instance holds it, this run stops and is
+  counted as `skipped`; nothing is deleted twice and no lock outlives a transaction.
+  Rows locked by in-flight requests are skipped (`FOR UPDATE SKIP LOCKED`) and
+  picked up next run. Indexes on both age columns keep the deletes cheap
+  (migrations `00002` and `00004`).
+- **Failures** are logged and retried on the next tick; batches already committed
+  stay deleted. Alert when `actionflow_retention_last_success_timestamp_seconds`
+  stops advancing.
+- **Effect on idempotency:** once a key's record is deleted, a retry with the same key
+  is no longer deduplicated and creates a new task. 30 days is far longer than any
+  realistic retry window of the AI pipeline.
+- **Tasks are never touched** by retention. Deleting a task still leaves its snapshot
+  in `idempotency_keys` until that record expires (at most 30 days); immediate erasure
+  of snapshots on task deletion is not implemented.
+- **Who decides the periods:** the developer chose 30 and 90 days for this prototype.
+  Confirm them with the data-protection owner before production use.
 
 ## Metrics
 
@@ -213,6 +282,9 @@ curl localhost:9090/metrics
 | `actionflow_conflicts_total` | counter | `reason`: `stale_version`, `invalid_transition`, `idempotency_conflict` |
 | `actionflow_db_pool_{acquired,idle,total,max}_connections` | gauge | — |
 | `actionflow_db_pool_acquires_total`, `_acquire_duration_seconds_total`, `_empty_acquires_total`, `_canceled_acquires_total` | counter | — |
+| `actionflow_retention_deleted_rows_total` | counter | `table`: `idempotency_keys`, `outbox_events` |
+| `actionflow_retention_runs_total` | counter | `outcome`: `success`, `skipped`, `error` |
+| `actionflow_retention_last_success_timestamp_seconds` | gauge | — |
 | `go_*`, `process_*` | Go runtime and process collectors | — |
 
 Labels are bounded: `route` is the matched route pattern (e.g. `/v1/tasks/{id}`, or
@@ -232,7 +304,7 @@ empty list) and missing identity (401), deletes, and replays after deletion.
 ## Tests
 
 ```sh
-make test               # domain + httptest transport + config tests, with -race; no Docker
+make test               # unit and httptest transport tests, with -race; no Docker
 make test-integration   # starts the Compose DB, creates actionflow_test, runs real-PostgreSQL tests
 make test-integration-run  # same tests against an existing TEST_DATABASE_URL (no Docker; used by CI)
 make check              # fmt-check, vet, test, build, test-integration
@@ -253,15 +325,22 @@ one outbox event per create/PATCH/DELETE with the expected fields and no task co
 (none for replays, 404, 409, 412, 422 or cross-tenant attempts), and cursor
 pagination (every task exactly once, stable when tasks are inserted between pages
 while offset mode repeats one, filters, cursor/offset/filter mismatches → 400, a
-foreign workspace's cursor only returns the caller's tasks).
+foreign workspace's cursor only returns the caller's tasks), and retention (only rows
+older than each table's period are deleted, in several batches, tasks untouched; an
+expired key creates a new task and then deduplicates again; a run is skipped while
+another instance holds the purge lock).
 
 Unit and transport tests (no Docker) cover the domain (including event construction
 and the no-event cases), `task.Service` with a fake store, the HTTP layer with an
 in-memory store (including cursor validation and metrics: route-pattern labels,
 conflict/replay counters, `/metrics` not served on the API port), the metrics package
 (`/metrics` served from the injected registry only, pool collector with fake
-statistics) and configuration. Readiness with an unreachable database and while
-draining is tested without Docker. Coverage has not been measured.
+statistics, retention counters), the retention runner with a fake store (cutoffs per
+table, errors, skips, the loop and its cancellation) and configuration (including
+rejecting `1m` and `30d` as retention periods). Readiness with an unreachable database
+and while draining is tested without Docker. Unit-test statement coverage (last
+measured 2026-12-17): `config` and `retention` 100%, `metrics` 96.2%, `httpapi` 95.4%,
+`task` 91.9%; `postgres` is covered by the integration tests only.
 
 ### End-to-end tests
 
@@ -279,9 +358,10 @@ one of its ports is taken (override with `E2E_API_PORT`, `E2E_METRICS_PORT`,
 
 The tests (`tests/e2e`, build tag `e2e`, no imports of `internal/...`) read
 `E2E_BASE_URL` (required; they fail without it), `E2E_METRICS_URL`,
-`E2E_DATABASE_URL` (read-only outbox/schema checks and cleanup of the tests' own
-workspaces) and `E2E_COMPOSE_PROJECT` (restart test); tests needing an unset variable
-are skipped with a message. They cover startup (migrate exited 0 before `api`
+`E2E_DATABASE_URL` (outbox/schema checks, ageing one idempotency record of the
+retention test's own workspace, and cleanup of the tests' own workspaces) and
+`E2E_COMPOSE_PROJECT` (restart and retention-command tests); tests needing an unset
+variable are skipped with a message. They cover startup (migrate exited 0 before `api`
 started, all migrations applied), health, `X-Request-ID` and `Cache-Control`; the AI
 action-item lifecycle (keyed create, semantically equal replay, key conflict, ETag
 updates, stale/invalid-transition rejections, terminal edits, delete, replay after
@@ -289,7 +369,9 @@ delete) and the outbox events it leaves; a manual task flow (null clearing, omit
 fields kept, `due_at` normalised); the problem+json error contract (401, 400, 404,
 405 + `Allow`, 412, 413, 415, 422 pointers, 428); tenant isolation including a
 foreign cursor; offset and cursor pagination; concurrent PATCHes with one ETag and
-concurrent same-key creates; metric deltas on the separate metrics port; and a
+concurrent same-key creates; metric deltas on the separate metrics port, including a
+retention run at startup; the one-shot `actionflow retention` command run from the
+image (an expired key's record is deleted, a fresh one and the task are kept); and a
 SIGTERM stop/start of the `api` container (readiness 503 while draining, clean exit
 0 with the `draining` → `shutting down` → `stopped` log sequence, task unchanged
 afterwards).
@@ -297,10 +379,11 @@ afterwards).
 ## Layout
 
 ```
-cmd/api/              composition root: `actionflow serve|migrate`
+cmd/api/              composition root: `actionflow serve|migrate|retention`
 internal/task/        domain model, lifecycle, validation, use cases, Store port (no HTTP/SQL)
 internal/httpapi/     handlers, DTOs, strict decoding, problem+json, identity, middleware
-internal/postgres/    pgx Store implementation (tasks + outbox in one transaction), migration runner
+internal/postgres/    pgx stores (tasks + outbox in one transaction; batched retention purge), migration runner
+internal/retention/   retention policy, runner and Store port
 internal/metrics/     Prometheus registry, HTTP/outcome instruments, DB pool collector, /metrics handler
 internal/config/      environment configuration
 migrations/           versioned SQL (embedded)
@@ -318,16 +401,16 @@ scripts/e2e.sh        e2e runner (isolated Compose project, always torn down)
 - `meeting_id` / `assignee_id` are only syntax-checked; existence and membership are
   owned by the PHP monolith and not verified.
 - Hard deletes; offset mode still drifts under concurrent writes (use cursor mode);
-  idempotency records kept forever (they also keep task content after deletion — see
-  the architecture note on retention/erasure). An index on
-  `idempotency_keys.created_at` exists for a future TTL job, but the retention period
-  and erasure of snapshots are a decision for the data-protection owner.
+  idempotency snapshots keep task content for up to 30 days after a task is deleted
+  (no immediate erasure). The retention periods (30/90 days) were chosen by the
+  developer and still need confirming by the data-protection owner.
 - Outbox events are recorded but **never published**: no relay, broker or consumer
-  exists, and outbox rows are retained indefinitely (retention is for the
-  data-protection owner). `occurred_at` comes from the app clock, so it is not a
-  global commit order across replicas.
+  exists, and unpublished outbox rows are deleted after 90 days like published ones.
+  `occurred_at` comes from the app clock, so it is not a global commit order across
+  replicas.
 - No distributed tracing. `/metrics` is unauthenticated (private network only).
-- CI (GitHub Actions) runs format check, vet, unit/transport tests, build, integration
-  tests against a PostgreSQL service container and a Docker build; it passes on `main`
-  and PR #1. A separate `e2e` job runs `make e2e` on `ubuntu-latest`; it has only been
-  run locally so far, not on GitHub. The actions are pinned by version tag, not commit SHA.
+- CI (GitHub Actions): the `test` job runs format check, vet, unit/transport tests,
+  build, integration tests against a PostgreSQL service container and a Docker build
+  (passed on PR #1, PR #2 and `main`); the `e2e` job runs `make e2e` on
+  `ubuntu-latest` (added in PR #2, where it passed). The actions are pinned by version
+  tag, not commit SHA.

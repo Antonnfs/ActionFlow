@@ -1,7 +1,8 @@
 # Local development stack. Credentials are local-only defaults, not secrets.
 # Override via shell environment or a .env file: POSTGRES_USER, POSTGRES_PASSWORD,
 # POSTGRES_DB, DB_PORT (host, default 5433), API_PORT (host, default 8080),
-# METRICS_PORT (host, default 9090), DEV_AUTH.
+# METRICS_PORT (host, default 9090), DEV_AUTH, IDEMPOTENCY_RETENTION,
+# OUTBOX_RETENTION, RETENTION_INTERVAL.
 name: actionflow
 
 x-app-env: &app-env
@@ -9,6 +10,10 @@ x-app-env: &app-env
   HTTP_ADDR: ":8080"
   # INSECURE development identity adapter (X-Workspace-ID header). Never enable in production.
   DEV_AUTH: ${DEV_AUTH:-true}
+  # Retention job (serve runs it hourly; `migrate retention` runs it once).
+  IDEMPOTENCY_RETENTION: ${IDEMPOTENCY_RETENTION:-720h}
+  OUTBOX_RETENTION: ${OUTBOX_RETENTION:-2160h}
+  RETENTION_INTERVAL: ${RETENTION_INTERVAL:-1h}
 
 services:
   db:
