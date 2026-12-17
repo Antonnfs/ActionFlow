@@ -52,5 +52,6 @@ relay/publisher and idempotent consumers (dedupe by `event_id`, order by `versio
 plan (approved by the developer), wrote code, tests and docs, ran fmt/vet/tests/build,
 the demo and mutation checks, and fixed AI review findings. The developer directed
 the review pass and approved PR #1 (CI passed). P2 followed the developer's design
-decisions and was approved in PR #2; the developer set the retention periods. See
+decisions and was approved in PR #2; the developer set the retention periods and
+reviewed them in PR #3. See
 [ai-usage.md](ai-usage.md).
