@@ -324,4 +324,7 @@ this branch yet.
   including the new `e2e` job, passed. As with PR #1, the approval is recorded as a PR
   comment, and no reviewer other than the developer was involved.
 - The retention work (section 7) had not been reviewed by the developer when that
-  entry was written.
+  entry was written. PR #3 was merged into `main` at the developer's request after CI
+  (`test` and `e2e`) passed; the developer then reviewed the code and confirmed it on
+  2026-12-17. As before, the confirmation is recorded as a PR comment, and no reviewer
+  other than the developer was involved.
