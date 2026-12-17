@@ -112,3 +112,53 @@ func methodLabel(method string) string {
 	}
 	return "other"
 }
+
+// Retention holds the instruments of the data-retention job.
+type Retention struct {
+	deleted     *prometheus.CounterVec
+	runs        *prometheus.CounterVec
+	lastSuccess prometheus.Gauge
+	now         func() time.Time
+}
+
+// NewRetention creates the retention instruments and registers them on reg.
+func NewRetention(reg prometheus.Registerer) *Retention {
+	m := &Retention{
+		deleted: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: namespace, Subsystem: "retention", Name: "deleted_rows_total",
+			Help: "Rows deleted by the retention job, by table.",
+		}, []string{"table"}),
+		runs: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: namespace, Subsystem: "retention", Name: "runs_total",
+			Help: "Retention job runs by outcome: success, skipped (another instance was purging) or error.",
+		}, []string{"outcome"}),
+		lastSuccess: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: namespace, Subsystem: "retention", Name: "last_success_timestamp_seconds",
+			Help: "Unix time of the last successful retention run; alert if it stops advancing.",
+		}),
+		now: time.Now,
+	}
+	reg.MustRegister(m.deleted, m.runs, m.lastSuccess)
+	for _, t := range []string{"idempotency_keys", "outbox_events"} {
+		m.deleted.WithLabelValues(t)
+	}
+	for _, o := range []string{"success", "skipped", "error"} {
+		m.runs.WithLabelValues(o)
+	}
+	return m
+}
+
+// ObserveRetentionRun records one run. Rows deleted before an error still count.
+func (m *Retention) ObserveRetentionRun(idempotencyKeys, outboxEvents int64, skipped bool, err error) {
+	m.deleted.WithLabelValues("idempotency_keys").Add(float64(idempotencyKeys))
+	m.deleted.WithLabelValues("outbox_events").Add(float64(outboxEvents))
+	switch {
+	case err != nil:
+		m.runs.WithLabelValues("error").Inc()
+	case skipped:
+		m.runs.WithLabelValues("skipped").Inc()
+	default:
+		m.runs.WithLabelValues("success").Inc()
+		m.lastSuccess.Set(float64(m.now().Unix()))
+	}
+}

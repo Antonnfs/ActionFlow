@@ -1,7 +1,8 @@
 // Command api runs the ActionFlow service.
 //
-//	actionflow serve    start the HTTP API
-//	actionflow migrate  apply database migrations and exit
+//	actionflow serve      start the HTTP API
+//	actionflow migrate    apply database migrations and exit
+//	actionflow retention  delete expired idempotency records and outbox events once and exit
 package main
 
 import (
@@ -22,6 +23,7 @@ import (
 	"actionflow/internal/httpapi"
 	"actionflow/internal/metrics"
 	"actionflow/internal/postgres"
+	"actionflow/internal/retention"
 	"actionflow/internal/task"
 )
 
@@ -31,12 +33,18 @@ const (
 	// drainDelay is how long readiness reports 503 before the listener stops,
 	// giving load balancers time to stop routing new requests here.
 	drainDelay = 5 * time.Second
+	// Retention deletes at most this many rows per transaction; each batch
+	// gets its own timeout.
+	retentionBatchSize    = 1000
+	retentionBatchTimeout = 30 * time.Second
 )
+
+const usage = "usage: actionflow serve|migrate|retention"
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: actionflow serve|migrate")
+		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -48,8 +56,10 @@ func main() {
 		err = serve(ctx, stop, log)
 	case "migrate":
 		err = migrate(ctx, log)
+	case "retention":
+		err = purgeOnce(ctx, log)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: actionflow serve|migrate")
+		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
 	if err != nil {
@@ -64,6 +74,32 @@ func migrate(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	return postgres.Migrate(ctx, cfg.DatabaseURL, log)
+}
+
+// purgeOnce runs the retention job once, for an external scheduler (cron,
+// Kubernetes CronJob) when the in-process job is disabled.
+func purgeOnce(ctx context.Context, log *slog.Logger) error {
+	cfg, err := config.Load(false)
+	if err != nil {
+		return err
+	}
+	pool, err := postgres.NewPool(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	runner, err := newRetentionRunner(pool, cfg, log, nil)
+	if err != nil {
+		return err
+	}
+	_, err = runner.RunOnce(ctx)
+	return err
+}
+
+func newRetentionRunner(pool *pgxpool.Pool, cfg config.Config, log *slog.Logger, rec retention.Recorder) (*retention.Runner, error) {
+	policy := retention.Policy{IdempotencyKeys: cfg.IdempotencyRetention, OutboxEvents: cfg.OutboxRetention}
+	store := postgres.NewRetentionStore(pool, retentionBatchSize, retentionBatchTimeout)
+	return retention.NewRunner(store, policy, time.Now, log.With("component", "retention"), rec)
 }
 
 func serve(ctx context.Context, stop context.CancelFunc, log *slog.Logger) error {
@@ -87,6 +123,31 @@ func serve(ctx context.Context, stop context.CancelFunc, log *slog.Logger) error
 	reg := metrics.NewRegistry()
 	reg.MustRegister(metrics.NewPoolCollector(poolStats(pool)))
 	handler := httpapi.NewHandler(svc, httpapi.DevHeaderAuthenticator{}, pool, log, metrics.NewHTTP(reg))
+
+	// The retention job stops when serve returns (on any path) or on a
+	// signal; serve waits for it before the deferred pool.Close.
+	retentionCtx, stopRetention := context.WithCancel(ctx)
+	retentionDone := make(chan struct{})
+	if cfg.RetentionInterval > 0 {
+		runner, err := newRetentionRunner(pool, cfg, log, metrics.NewRetention(reg))
+		if err != nil {
+			stopRetention()
+			return err
+		}
+		log.Info("retention job enabled", "interval", cfg.RetentionInterval.String(),
+			"idempotency_retention", cfg.IdempotencyRetention.String(), "outbox_retention", cfg.OutboxRetention.String())
+		go func() {
+			defer close(retentionDone)
+			runner.Run(retentionCtx, cfg.RetentionInterval)
+		}()
+	} else {
+		close(retentionDone)
+		log.Info("retention job disabled: RETENTION_INTERVAL=0; run `actionflow retention` externally")
+	}
+	defer func() {
+		stopRetention()
+		<-retentionDone
+	}()
 
 	servers := []namedServer{{"api", newServer(cfg.HTTPAddr, handler)}}
 	if cfg.MetricsAddr != "" {
