@@ -44,6 +44,7 @@ transcription, LLM calls or frontend are included.
 ```sh
 make up      # builds the image, starts PostgreSQL, runs migrations, starts the API
 make demo    # scripted walkthrough (see below)
+make docs    # optional: Swagger UI with "Try it out" on http://localhost:8081
 make down    # stop (data volume kept; `docker compose down -v` wipes it)
 ```
 
@@ -301,6 +302,24 @@ with a changed payload (409), lists by meeting, updates with an ETag, shows a st
 update (412) and an invalid transition (409), demonstrates tenant isolation (404 /
 empty list) and missing identity (401), deletes, and replays after deletion.
 
+### Swagger UI
+
+```sh
+make docs       # Swagger UI with working "Try it out" on http://localhost:8081
+make demo-data  # seeds a fresh workspace, writes demo-data/swagger-demo.md (git-ignored)
+```
+
+`make docs` starts the `swagger` Compose service (profile `docs`, not started by
+`make up`; host port `SWAGGER_PORT`, default 8081, on 127.0.0.1). The API sends no
+CORS headers, so the UI is served by an nginx proxy that also forwards `/v1/` and
+`/health/` to the API on the same origin; it serves the contract with its server
+rewritten to `/` ([docs/swagger-ui/nginx.conf.template](docs/swagger-ui/nginx.conf.template)).
+The online validator is disabled. Local demos only. `make demo-data`
+(`scripts/swagger-demo-data.sh`, bash and curl) creates six synthetic tasks in a new
+random workspace and writes a step-by-step sheet with the IDs, request bodies and
+expected responses; rerun it for a clean workspace. Swagger cannot send a request
+without a required header, so 401 and 428 are only shown by `make demo`.
+
 ## Tests
 
 ```sh
@@ -391,6 +410,8 @@ tests/integration/    real-PostgreSQL API tests
 tests/e2e/            black-box tests against the Compose stack (`make e2e`)
 api/openapi.yaml      OpenAPI 3.1 contract
 scripts/demo.sh       demo walkthrough
+scripts/swagger-demo-data.sh  seeds demo data and writes the Swagger UI demo sheet
+docs/swagger-ui/      nginx config for the Swagger UI demo proxy (`make docs`)
 scripts/e2e.sh        e2e runner (isolated Compose project, always torn down)
 ```
 

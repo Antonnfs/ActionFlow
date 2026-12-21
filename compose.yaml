@@ -1,7 +1,7 @@
 # Local development stack. Credentials are local-only defaults, not secrets.
 # Override via shell environment or a .env file: POSTGRES_USER, POSTGRES_PASSWORD,
 # POSTGRES_DB, DB_PORT (host, default 5433), API_PORT (host, default 8080),
-# METRICS_PORT (host, default 9090), DEV_AUTH, IDEMPOTENCY_RETENTION,
+# METRICS_PORT (host, default 9090), SWAGGER_PORT (host, default 8081), DEV_AUTH, IDEMPOTENCY_RETENTION,
 # OUTBOX_RETENTION, RETENTION_INTERVAL.
 name: actionflow
 
@@ -57,6 +57,27 @@ services:
     restart: unless-stopped
     # Covers the 5s readiness drain plus the 15s graceful shutdown (default is 10s).
     stop_grace_period: 25s
+
+  # Swagger UI with "Try it out" (`make docs`, profile `docs`; not started by
+  # `make up`). Serves the contract and proxies the API on one origin; see
+  # docs/swagger-ui/nginx.conf.template. Pinned by digest.
+  swagger:
+    image: swaggerapi/swagger-ui@sha256:a6c9dae9b7bf7aa691ad8cf76574d0a9c3c8ce6e0d3946d6bb55acc36f24c4e5
+    profiles: [docs]
+    environment:
+      SWAGGER_JSON_URL: ./openapi.yaml
+      TRY_IT_OUT_ENABLED: "true"
+      DISPLAY_REQUEST_DURATION: "true"
+      # Never send the contract URL to the public validator.swagger.io.
+      VALIDATOR_URL: none
+    volumes:
+      - ./api/openapi.yaml:/usr/share/nginx/html/openapi.yaml:ro
+      - ./docs/swagger-ui/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+    ports:
+      - "127.0.0.1:${SWAGGER_PORT:-8081}:8080"
+    depends_on:
+      api:
+        condition: service_started
 
 volumes:
   pgdata:

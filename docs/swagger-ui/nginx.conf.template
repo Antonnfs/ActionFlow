@@ -1,0 +1,38 @@
+# Swagger UI for local demos (`make docs`), mounted over the swagger-ui image's
+# default template. It serves the UI and the contract and reverse-proxies the
+# API on the same origin: the API sends no CORS headers, so "Try it out"
+# requests from another origin would be blocked by the browser.
+# Local development only; never expose this proxy.
+
+server_tokens off;
+
+server {
+  listen      8080;
+  server_name localhost;
+  root        /usr/share/nginx/html;
+  index       index.html;
+
+  location / {
+    expires -1;
+  }
+
+  # The contract's server is http://localhost:8080 (the API itself). Rewritten
+  # to "/" here, so Swagger UI sends requests to this origin and they are
+  # proxied below. The file on disk is unchanged.
+  location = /openapi.yaml {
+    types { }
+    default_type     text/plain;
+    sub_filter_types text/plain;
+    sub_filter       'url: http://localhost:8080' 'url: /';
+    sub_filter_once  on;
+    expires -1;
+  }
+
+  location /v1/ {
+    proxy_pass http://api:8080;
+  }
+
+  location /health/ {
+    proxy_pass http://api:8080;
+  }
+}

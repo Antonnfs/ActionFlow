@@ -2,15 +2,15 @@ DB_PORT ?= 5433
 TEST_DB  ?= actionflow_test
 TEST_DATABASE_URL ?= postgres://actionflow:actionflow@127.0.0.1:$(DB_PORT)/$(TEST_DB)?sslmode=disable
 
-.PHONY: up down logs migrate fmt fmt-check vet test test-integration test-integration-run build check demo test-db e2e
+.PHONY: up down logs migrate fmt fmt-check vet test test-integration test-integration-run build check demo demo-data docs test-db e2e
 
 ## up: build and start db, run migrations, start the API on :8080
 up:
 	docker compose up -d --build --wait db api
 
-## down: stop the stack (keeps the data volume; use `docker compose down -v` to wipe it)
+## down: stop the stack, including Swagger UI (keeps the data volume; use `docker compose down -v` to wipe it)
 down:
-	docker compose down
+	docker compose --profile docs down
 
 logs:
 	docker compose logs -f api
@@ -62,3 +62,12 @@ check: fmt-check vet test build test-integration
 
 demo:
 	./scripts/demo.sh
+
+## docs: start Swagger UI with working "Try it out" on http://localhost:8081 (needs `make up`)
+docs:
+	docker compose --profile docs up -d --wait swagger
+	@echo "Swagger UI: http://localhost:$${SWAGGER_PORT:-8081}"
+
+## demo-data: seed a fresh demo workspace and write the Swagger demo sheet to demo-data/swagger-demo.md
+demo-data:
+	./scripts/swagger-demo-data.sh
