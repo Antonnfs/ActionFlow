@@ -5,6 +5,7 @@ import { ConcurrentEditPanel } from '@features/concurrentEdit';
 import { CoverIntro } from '@features/coverIntro';
 import { CreateActionPanel } from '@features/createAction';
 import { DecisionsPanel } from '@features/decisions';
+import { FreeExplorePanel } from '@features/freeExplore';
 import { MeetingStory } from '@features/meetingStory';
 import { NextStepsPanel } from '@features/nextSteps';
 import { ProductionGapsPanel } from '@features/productionGaps';
@@ -112,5 +113,12 @@ export const slideContent: Record<SlideId, SlideContent> = {
     lead: 'Three decisions let the first step begin.',
     layout: 'full',
     Panel: DecisionsPanel,
+  },
+  'free-explore': {
+    title: 'Try any request yourself',
+    lead: 'The real service answers, whatever you send.',
+    layout: 'service',
+    hint: stepHint,
+    Panel: FreeExplorePanel,
   },
 };

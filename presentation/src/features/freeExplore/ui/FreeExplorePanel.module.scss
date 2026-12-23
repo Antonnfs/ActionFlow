@@ -1,0 +1,87 @@
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  min-height: 344px;
+  border: 0;
+  font-size: 18px;
+}
+
+.legend {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+
+.operations {
+  display: grid;
+  grid-template-columns: repeat(5, auto);
+  gap: 6px;
+}
+
+.operation {
+  min-height: 44px;
+  padding: 0 6px;
+  border: 2px solid var(--color-line);
+  border-radius: var(--radius-s);
+  font: 600 17px var(--font-body);
+  color: var(--color-text);
+  background: none;
+  cursor: pointer;
+
+  &[aria-pressed='true'] {
+    border-color: var(--color-signal);
+    background: var(--color-raised);
+  }
+}
+
+.fields {
+  display: flex;
+  gap: 12px;
+}
+
+.fields label,
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--color-text-soft);
+}
+
+.wide {
+  flex: 1;
+  min-width: 0;
+}
+
+.fields input {
+  width: 90px;
+}
+
+.body {
+  flex: 1;
+}
+
+.form :is(select, input, textarea) {
+  min-height: 46px;
+  padding: 0 12px;
+  border: 2px solid var(--color-line-strong);
+  border-radius: var(--radius-s);
+  font: 18px var(--font-body);
+  color: var(--color-text);
+  background: var(--color-raised);
+}
+
+.form textarea {
+  flex: 1;
+  min-height: 132px;
+  padding: 12px;
+  font: 17px/1.45 var(--font-code);
+  resize: none;
+}
+
+.note {
+  color: var(--color-text-soft);
+}
