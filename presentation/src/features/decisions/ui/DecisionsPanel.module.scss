@@ -1,0 +1,55 @@
+.decisions {
+  display: flex;
+  flex-direction: column;
+  list-style: none;
+}
+
+.decision {
+  display: grid;
+  grid-template-columns: 260px 1fr 210px;
+  gap: 32px;
+  align-items: center;
+  min-height: 178px;
+  border-top: 2px solid var(--color-line);
+
+  h2 {
+    font: 700 42px/1.15 var(--font-heading);
+  }
+
+  p {
+    max-width: 880px;
+    margin-top: 10px;
+    font-size: 23px;
+    line-height: 1.4;
+    color: var(--color-text-soft);
+  }
+
+  button {
+    min-height: 56px;
+    border: 2px solid var(--color-line-strong);
+    border-radius: var(--radius-s);
+    font: 700 20px var(--font-body);
+    color: var(--color-text);
+    background: none;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--color-raised);
+    }
+  }
+}
+
+.owner {
+  font-size: 23px;
+  font-weight: 700;
+}
+
+.agreed button {
+  border-color: var(--color-ok);
+  color: var(--color-ink);
+  background: var(--color-ok);
+
+  &:hover {
+    background: var(--color-ok);
+  }
+}

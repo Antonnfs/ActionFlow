@@ -4,6 +4,7 @@ import { CompanyAccessPanel } from '@features/companyAccess';
 import { ConcurrentEditPanel } from '@features/concurrentEdit';
 import { CoverIntro } from '@features/coverIntro';
 import { CreateActionPanel } from '@features/createAction';
+import { DecisionsPanel } from '@features/decisions';
 import { MeetingStory } from '@features/meetingStory';
 import { NextStepsPanel } from '@features/nextSteps';
 import { ProductionGapsPanel } from '@features/productionGaps';
@@ -105,5 +106,11 @@ export const slideContent: Record<SlideId, SlideContent> = {
     layout: 'steps',
     hint: 'Select a step to see which connection it adds.',
     Panel: NextStepsPanel,
+  },
+  'decisions': {
+    title: 'What we need from you',
+    lead: 'Three decisions let the first step begin.',
+    layout: 'full',
+    Panel: DecisionsPanel,
   },
 };

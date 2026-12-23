@@ -9,7 +9,8 @@ export type SlideId
     | 'company-access'
     | 'change-history'
     | 'production-gaps'
-    | 'next-steps';
+    | 'next-steps'
+    | 'decisions';
 
 /** Plain language for everyone, technical for engineers. Same slide, same data. */
 export type ReadingLevel = 'plain' | 'technical';
