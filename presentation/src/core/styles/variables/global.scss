@@ -1,0 +1,32 @@
+:root {
+  // Night-blue stage; white tiles are what exists in ActionFlow.
+  --color-stage: #071330;
+  --color-raised: #12234f;
+  --color-line: #33487f;
+  --color-line-strong: #7f97d1;
+  --color-ink: #0a1838;
+  --color-ink-soft: #46557d;
+  --color-paper: #fff;
+  --color-existing: #28407c;
+  --color-text: #fff;
+  --color-text-soft: #c3d0f0;
+
+  // Moving data only.
+  --color-signal: #5fd4ff;
+  --color-signal-strong: #9ce5ff;
+
+  // Results only.
+  --color-ok: #67e3a4;
+  --color-warn: #ffc163;
+  --color-fail: #ff8f98;
+
+  // Fonts already on the presenting computer: no web-font download or licence.
+  --font-heading: 'Avenir Next Condensed', 'Roboto Condensed', 'Arial Narrow', 'Liberation Sans Narrow', sans-serif;
+  --font-body: 'Avenir Next', 'Segoe UI', system-ui, 'Liberation Sans', sans-serif;
+  --font-code: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  --radius-s: 6px;
+  --radius-m: 10px;
+  --transition-fast: 160ms ease;
+  --transition-camera: 900ms cubic-bezier(.6, 0, .2, 1);
+}
