@@ -1,0 +1,50 @@
+.caption {
+  display: flex;
+  gap: 24px;
+  align-items: baseline;
+  font-size: 23px;
+  line-height: 1.35;
+}
+
+.name {
+  flex: none;
+  font: 700 30px/1.1 var(--font-heading);
+}
+
+.hint {
+  color: var(--color-text-soft);
+}
+
+.legend {
+  display: flex;
+  gap: 32px;
+  list-style: none;
+  font-size: 19px;
+  color: var(--color-text-soft);
+
+  li {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+
+  i {
+    width: 28px;
+    height: 20px;
+    border: 2px solid transparent;
+    border-radius: 4px;
+  }
+}
+
+.existing {
+  background: var(--color-existing);
+  border-color: var(--color-line-strong) !important;
+}
+
+.built {
+  background: var(--color-paper);
+}
+
+.planned {
+  border: 2px dashed var(--color-line-strong) !important;
+}
