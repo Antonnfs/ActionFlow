@@ -1,4 +1,5 @@
 import type { SlideId } from '@entities/deck';
+import { CreateActionPanel } from '@features/createAction';
 import type { MapView, NodeNames } from '@widgets/systemMap';
 import type { ComponentType } from 'react';
 
@@ -23,11 +24,20 @@ interface SlideContent {
   nodeNames?: NodeNames;
 }
 
+const stepHint = 'Each step is explained here. Afterwards, select a step to read it again.';
+
 export const slideContent: Record<SlideId, SlideContent> = {
   'system-map': {
     title: 'ActionFlow keeps what a meeting agreed',
     lead: 'A separate service that stores and tracks agreed actions, next to the product you already have.',
     layout: 'overview',
     hint: 'Select any part to see what it does.',
+  },
+  'create-action': {
+    title: 'An agreed action becomes a saved one',
+    lead: 'Pick an action, send it, and follow it through the real service.',
+    layout: 'service',
+    hint: stepHint,
+    Panel: CreateActionPanel,
   },
 };
