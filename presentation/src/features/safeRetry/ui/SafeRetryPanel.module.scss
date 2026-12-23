@@ -1,0 +1,57 @@
+.source {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-height: 300px;
+}
+
+.action {
+  padding: 18px;
+  border: 2px solid var(--color-signal);
+  border-radius: var(--radius-s);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.3;
+  background: var(--color-raised);
+}
+
+.attempts {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 20px;
+}
+
+.empty {
+  color: var(--color-text-soft);
+}
+
+.attempt {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+
+  &::before {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--mark);
+    content: '';
+  }
+}
+
+.ok {
+  --mark: var(--color-ok);
+}
+
+.lost {
+  --mark: var(--color-warn);
+}
+
+.fail {
+  --mark: var(--color-fail);
+}

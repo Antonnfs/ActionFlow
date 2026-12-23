@@ -1,5 +1,6 @@
 import type { SlideId } from '@entities/deck';
 import { CreateActionPanel } from '@features/createAction';
+import { SafeRetryPanel } from '@features/safeRetry';
 import type { MapView, NodeNames } from '@widgets/systemMap';
 import type { ComponentType } from 'react';
 
@@ -39,5 +40,12 @@ export const slideContent: Record<SlideId, SlideContent> = {
     layout: 'service',
     hint: stepHint,
     Panel: CreateActionPanel,
+  },
+  'safe-retry': {
+    title: 'Sending twice still saves once',
+    lead: 'The connection drops before the answer arrives, so the sender has to try again.',
+    layout: 'service',
+    hint: stepHint,
+    Panel: SafeRetryPanel,
   },
 };
