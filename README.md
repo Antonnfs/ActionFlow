@@ -11,7 +11,8 @@ optimistic concurrency, idempotent creates, a transactional outbox, cursor
 pagination, Prometheus metrics and data retention.
 
 It is a take-home prototype: Go, PostgreSQL, `net/http`, `pgx/v5`, `slog`. No
-transcription, LLM calls or frontend are included.
+transcription, LLM calls or product frontend are included; a separate, local-only
+[presentation](presentation/README.md) shows the service live.
 
 - Contract: [api/openapi.yaml](api/openapi.yaml)
 - Architecture note: [docs/architecture.md](docs/architecture.md)
@@ -321,6 +322,18 @@ random workspace and writes a step-by-step sheet with the IDs, request bodies an
 expected responses; rerun it for a clean workspace. Swagger cannot send a request
 without a required header, so 401 and 428 are only shown by `make demo`.
 
+### Live presentation
+
+```sh
+./scripts/present.sh         # starts the stack and http://localhost:8082
+./scripts/present.sh down    # stops it (keeps the data volume)
+```
+
+An animated system map that calls the real API, with a plain and a technical view
+([presentation/README.md](presentation/README.md)). It runs as the `presentation`
+Compose service (profile `present`, host port `PRESENT_PORT`, default 8082, on
+127.0.0.1). Local demos only.
+
 ## Tests
 
 ```sh
@@ -413,6 +426,8 @@ api/openapi.yaml      OpenAPI 3.1 contract
 scripts/demo.sh       demo walkthrough
 scripts/swagger-demo-data.sh  seeds demo data and writes the Swagger UI demo sheet
 docs/swagger-ui/      nginx config for the Swagger UI demo proxy (`make docs`)
+scripts/present.sh    starts the live presentation
+presentation/         live presentation for demos (React, Vite; not part of the service)
 scripts/e2e.sh        e2e runner (isolated Compose project, always torn down)
 ```
 
