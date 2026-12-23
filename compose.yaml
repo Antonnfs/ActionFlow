@@ -1,7 +1,7 @@
 # Local development stack. Credentials are local-only defaults, not secrets.
 # Override via shell environment or a .env file: POSTGRES_USER, POSTGRES_PASSWORD,
 # POSTGRES_DB, DB_PORT (host, default 5433), API_PORT (host, default 8080),
-# METRICS_PORT (host, default 9090), SWAGGER_PORT (host, default 8081), DEV_AUTH, IDEMPOTENCY_RETENTION,
+# METRICS_PORT (host, default 9090), SWAGGER_PORT (host, default 8081), PRESENT_PORT (host, default 8082), DEV_AUTH, IDEMPOTENCY_RETENTION,
 # OUTBOX_RETENTION, RETENTION_INTERVAL.
 name: actionflow
 
@@ -78,6 +78,23 @@ services:
     depends_on:
       api:
         condition: service_started
+
+  # Live presentation (`scripts/present.sh`, profile `present`; not started by
+  # `make up`). Serves the built page and proxies the API on one origin; see
+  # presentation/nginx/default.conf.template.
+  presentation:
+    build: ./presentation
+    profiles: [present]
+    ports:
+      - "127.0.0.1:${PRESENT_PORT:-8082}:8080"
+    depends_on:
+      api:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
 
 volumes:
   pgdata:

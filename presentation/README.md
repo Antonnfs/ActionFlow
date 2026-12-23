@@ -1,0 +1,28 @@
+# ActionFlow presentation
+
+A live, clickable walkthrough of ActionFlow for technical and non-technical
+people. Every button calls the real API; the animation follows the real status
+code. Local demos only: it uses the insecure `X-Workspace-ID` header.
+
+```sh
+./scripts/present.sh         # from the repository root; http://localhost:8082
+./scripts/present.sh down    # stops everything, keeps the data
+```
+
+## Development
+
+Needs Node 22.12+ (the image uses 24) and a running API (`make up`).
+
+```sh
+npm ci
+npm run dev     # http://127.0.0.1:5173; forwards /demo to a running presentation
+npm run lint && npm run build
+```
+
+## Differences from the company template
+
+- No token interceptor, 401 redirect or shared `errorHandler`: error responses
+  are part of the demo, so `shared/api/request.ts` returns them as data.
+- No router (one page, `#slide-id` in the URL), Husky or commitlint.
+- System fonts instead of web fonts: the common web-font licence (OFL-1.1) is not
+  on the company's allowed list.
