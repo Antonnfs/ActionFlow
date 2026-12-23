@@ -8,7 +8,8 @@ export type SlideId
     | 'status-rules'
     | 'company-access'
     | 'change-history'
-    | 'production-gaps';
+    | 'production-gaps'
+    | 'next-steps';
 
 /** Plain language for everyone, technical for engineers. Same slide, same data. */
 export type ReadingLevel = 'plain' | 'technical';

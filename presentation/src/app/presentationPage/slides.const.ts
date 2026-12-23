@@ -5,6 +5,7 @@ import { ConcurrentEditPanel } from '@features/concurrentEdit';
 import { CoverIntro } from '@features/coverIntro';
 import { CreateActionPanel } from '@features/createAction';
 import { MeetingStory } from '@features/meetingStory';
+import { NextStepsPanel } from '@features/nextSteps';
 import { ProductionGapsPanel } from '@features/productionGaps';
 import { SafeRetryPanel } from '@features/safeRetry';
 import { StatusRulesPanel } from '@features/statusRules';
@@ -97,5 +98,12 @@ export const slideContent: Record<SlideId, SlideContent> = {
     layout: 'service',
     hint: 'Select a point to see where it belongs.',
     Panel: ProductionGapsPanel,
+  },
+  'next-steps': {
+    title: 'Four steps into the product',
+    lead: 'A proposed order. Each step can be checked before the next one starts.',
+    layout: 'steps',
+    hint: 'Select a step to see which connection it adds.',
+    Panel: NextStepsPanel,
   },
 };
