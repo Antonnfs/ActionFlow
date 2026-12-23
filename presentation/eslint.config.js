@@ -10,7 +10,7 @@ const layers = ['core', 'app', 'widgets', 'features', 'entities', 'shared'];
 const isSliced = (layer) => layer !== 'core' && layer !== 'shared';
 
 export default tseslint.config(
-  { ignores: ['dist', 'node_modules'] },
+  { ignores: ['dist', 'node_modules', 'test-results'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   stylistic.configs.customize({ semi: true, quotes: 'single', braceStyle: '1tbs', arrowParens: true }),
