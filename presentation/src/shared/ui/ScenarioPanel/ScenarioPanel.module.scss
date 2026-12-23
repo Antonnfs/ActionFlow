@@ -1,0 +1,62 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.source {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+
+  // Bracket that joins the panel to the incoming line on the map.
+  &::after {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(100% + 8px);
+    width: 14px;
+    border: 3px solid var(--color-line-strong);
+    border-left: 0;
+    content: '';
+  }
+}
+
+.technical {
+  flex: 1;
+  min-height: 0;
+}
+
+.buttons {
+  display: flex;
+  gap: 12px;
+
+  button {
+    flex: 1 1 auto;
+    padding: 0 12px;
+    font-size: 18px;
+  }
+}
+
+.result {
+  min-height: 136px;
+  font-size: 20px;
+  line-height: 1.35;
+}
+
+.title {
+  font: 700 32px/1.2 var(--font-heading);
+}
+
+.ok {
+  color: var(--color-ok);
+}
+
+.fail {
+  color: var(--color-fail);
+}
+
+.quiet {
+  font-size: 18px;
+  color: var(--color-text-soft);
+}
