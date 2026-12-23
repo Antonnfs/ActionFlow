@@ -29,6 +29,18 @@ npm run dev     # http://127.0.0.1:5173; forwards /demo to a running presentatio
 npm run lint && npm run build
 ```
 
+## Click-through test
+
+```sh
+npm ci && npx playwright install chromium    # once, in presentation/
+./scripts/present-e2e.sh                     # from the repository root
+```
+
+It clicks through every slide in Chromium against a separate Compose project
+(`actionflow-present-e2e`, own ports and volume, always removed afterwards), so it
+can run while a normal presentation is open. Animations
+run at normal speed, so expect a minute or two.
+
 ## Structure
 
 Company web layers: `core → app → widgets → features → entities → shared`,
