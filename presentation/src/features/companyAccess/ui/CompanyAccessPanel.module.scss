@@ -1,0 +1,43 @@
+.source {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 300px;
+}
+
+.lead {
+  margin-bottom: 4px;
+  font-size: 19px;
+  color: var(--color-text-soft);
+}
+
+.visitor {
+  flex: 1;
+  padding: 12px 18px;
+  border: 2px solid var(--color-line);
+  border-radius: var(--radius-s);
+  font-size: 18px;
+  color: var(--color-text-soft);
+  background: var(--color-raised);
+
+  strong,
+  span {
+    display: block;
+  }
+
+  strong {
+    margin-bottom: 4px;
+    font-size: 20px;
+    color: var(--color-text);
+  }
+}
+
+.ok {
+  font-weight: 700;
+  color: var(--color-ok);
+}
+
+.fail {
+  font-weight: 700;
+  color: var(--color-fail);
+}

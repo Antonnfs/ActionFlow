@@ -1,4 +1,5 @@
 import type { SlideId } from '@entities/deck';
+import { CompanyAccessPanel } from '@features/companyAccess';
 import { CreateActionPanel } from '@features/createAction';
 import { SafeRetryPanel } from '@features/safeRetry';
 import type { MapView, NodeNames } from '@widgets/systemMap';
@@ -47,5 +48,13 @@ export const slideContent: Record<SlideId, SlideContent> = {
     layout: 'service',
     hint: stepHint,
     Panel: SafeRetryPanel,
+  },
+  'company-access': {
+    title: 'One company cannot open another’s actions',
+    lead: 'Every search is limited to the company that is asking. Checking who is asking comes with real login, later.',
+    layout: 'service',
+    hint: stepHint,
+    Panel: CompanyAccessPanel,
+    nodeNames: { save: 'Find' },
   },
 };
