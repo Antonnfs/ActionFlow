@@ -1,11 +1,16 @@
 export type SlideId
-  = | 'system-map'
+  = | 'cover'
+    | 'after-the-meeting'
+    | 'system-map'
     | 'create-action'
     | 'safe-retry'
     | 'concurrent-edit'
     | 'status-rules'
     | 'company-access'
-    | 'change-history';
+    | 'change-history'
+    | 'production-gaps'
+    | 'next-steps'
+    | 'decisions';
 
 /** Plain language for everyone, technical for engineers. Same slide, same data. */
 export type ReadingLevel = 'plain' | 'technical';

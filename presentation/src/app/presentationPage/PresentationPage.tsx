@@ -1,4 +1,5 @@
 import { selectSlideId, useDeckStore } from '@entities/deck';
+import { selectResetDecisions, useDecisionsStore } from '@features/decisions';
 import { classNames } from '@shared/lib';
 import { DeckShell } from '@widgets/deckShell';
 import { MapCaption, MapLegend, SystemMap } from '@widgets/systemMap';
@@ -9,12 +10,18 @@ import { layoutViews, slideContent } from './slides.const';
 
 export const PresentationPage = () => {
   const slideId = useDeckStore(selectSlideId);
+  const resetDecisions = useDecisionsStore(selectResetDecisions);
   const [runNumber, setRunNumber] = useState(0);
   const { title, lead, layout, hint, Panel, nodeNames } = slideContent[slideId];
   const view = layoutViews[layout];
 
+  const startNewRun = () => {
+    resetDecisions();
+    setRunNumber((number) => number + 1);
+  };
+
   return (
-    <DeckShell onNewRun={() => setRunNumber((number) => number + 1)}>
+    <DeckShell onNewRun={startNewRun}>
       <main>
         <SystemMap view={view} nodeNames={nodeNames} />
         {title && (

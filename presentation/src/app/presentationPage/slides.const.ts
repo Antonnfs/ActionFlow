@@ -2,7 +2,12 @@ import type { SlideId } from '@entities/deck';
 import { ChangeHistoryPanel } from '@features/changeHistory';
 import { CompanyAccessPanel } from '@features/companyAccess';
 import { ConcurrentEditPanel } from '@features/concurrentEdit';
+import { CoverIntro } from '@features/coverIntro';
 import { CreateActionPanel } from '@features/createAction';
+import { DecisionsPanel } from '@features/decisions';
+import { MeetingStory } from '@features/meetingStory';
+import { NextStepsPanel } from '@features/nextSteps';
+import { ProductionGapsPanel } from '@features/productionGaps';
 import { SafeRetryPanel } from '@features/safeRetry';
 import { StatusRulesPanel } from '@features/statusRules';
 import type { MapView, NodeNames } from '@widgets/systemMap';
@@ -32,6 +37,13 @@ interface SlideContent {
 const stepHint = 'Each step is explained here. Afterwards, select a step to read it again.';
 
 export const slideContent: Record<SlideId, SlideContent> = {
+  'cover': { layout: 'cover', Panel: CoverIntro },
+  'after-the-meeting': {
+    title: 'After the meeting, agreements can get lost',
+    lead: 'An example meeting, before and after ActionFlow.',
+    layout: 'full',
+    Panel: MeetingStory,
+  },
   'system-map': {
     title: 'ActionFlow keeps what a meeting agreed',
     lead: 'A separate service that stores and tracks agreed actions, next to the product you already have.',
@@ -80,5 +92,25 @@ export const slideContent: Record<SlideId, SlideContent> = {
     layout: 'service',
     hint: stepHint,
     Panel: ChangeHistoryPanel,
+  },
+  'production-gaps': {
+    title: 'What is still missing for real use',
+    lead: 'This is a working prototype. These five points come before real customers and real data.',
+    layout: 'service',
+    hint: 'Select a point to see where it belongs.',
+    Panel: ProductionGapsPanel,
+  },
+  'next-steps': {
+    title: 'Four steps into the product',
+    lead: 'A proposed order. Each step can be checked before the next one starts.',
+    layout: 'steps',
+    hint: 'Select a step to see which connection it adds.',
+    Panel: NextStepsPanel,
+  },
+  'decisions': {
+    title: 'What we need from you',
+    lead: 'Three decisions let the first step begin.',
+    layout: 'full',
+    Panel: DecisionsPanel,
   },
 };

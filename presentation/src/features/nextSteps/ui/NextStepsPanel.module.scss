@@ -1,0 +1,26 @@
+.steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+}
+
+.step {
+  min-height: 56px;
+  padding: 0 16px;
+  border: 2px solid var(--color-line-strong);
+  border-radius: var(--radius-s);
+  font: 700 20px var(--font-body);
+  color: var(--color-text);
+  background: none;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--color-raised);
+  }
+
+  &[aria-pressed='true'] {
+    border-color: var(--color-signal);
+    color: var(--color-ink);
+    background: var(--color-signal);
+  }
+}
