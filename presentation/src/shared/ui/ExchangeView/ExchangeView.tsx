@@ -26,8 +26,8 @@ const formatBody = (value: unknown) => {
 const formatTab = (tab: Tab, call?: ShownCall) => {
   if (!call) return 'Use a button below to see the real call here.';
 
-  const { method, url, requestHeaders, requestBody, status, responseHeaders, data, problem } = call.exchange;
-  if (tab === 'Request') return `${method} ${url}\n${formatHeaders(requestHeaders)}${formatBody(requestBody)}`;
+  const { method, url, query, requestHeaders, requestBody, status, responseHeaders, data, problem } = call.exchange;
+  if (tab === 'Request') return `${method} ${url}${query}\n${formatHeaders(requestHeaders)}${formatBody(requestBody)}`;
   if (tab === 'SQL') return call.sql;
   if (status === 0) return 'No answer from ActionFlow.';
   return `HTTP ${status}\n${formatHeaders(responseHeaders)}${formatBody(data ?? problem)}`;

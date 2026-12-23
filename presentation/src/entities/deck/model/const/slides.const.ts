@@ -7,4 +7,5 @@ export const slides: { id: SlideId; name: string }[] = [
   { id: 'concurrent-edit', name: 'Two people edit at once' },
   { id: 'status-rules', name: 'Status rules' },
   { id: 'company-access', name: 'Another company looks' },
+  { id: 'change-history', name: 'History and numbers' },
 ];

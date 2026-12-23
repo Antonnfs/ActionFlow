@@ -4,7 +4,8 @@ export type SlideId
     | 'safe-retry'
     | 'concurrent-edit'
     | 'status-rules'
-    | 'company-access';
+    | 'company-access'
+    | 'change-history';
 
 /** Plain language for everyone, technical for engineers. Same slide, same data. */
 export type ReadingLevel = 'plain' | 'technical';
