@@ -20,7 +20,8 @@ const isJson = (contentType: string) => /[/+]json/.test(contentType);
 /** Sends one request and never throws for HTTP or network failures. */
 export const request = async <TData>(options: RequestOptions): Promise<Exchange<TData>> => {
   const { method, url, params, headers = {}, body, isRawBody = false, isText = false } = options;
-  const base = { method, url, requestHeaders: headers, requestBody: body };
+  const query = params ? `?${new URLSearchParams(Object.entries(params).map(([name, value]) => [name, String(value)]))}` : '';
+  const base = { method, url, query, requestHeaders: headers, requestBody: body };
   const startedAt = performance.now();
 
   try {

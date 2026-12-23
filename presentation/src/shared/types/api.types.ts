@@ -14,6 +14,8 @@ export interface Problem {
 export interface Exchange<TData> {
   method: HttpMethod;
   url: string;
+  /** Including the question mark; empty without parameters. */
+  query: string;
   requestHeaders: Record<string, string>;
   requestBody?: unknown;
   /** 0 when no answer from ActionFlow arrived. */
