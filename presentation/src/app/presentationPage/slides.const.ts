@@ -3,6 +3,7 @@ import { CompanyAccessPanel } from '@features/companyAccess';
 import { ConcurrentEditPanel } from '@features/concurrentEdit';
 import { CreateActionPanel } from '@features/createAction';
 import { SafeRetryPanel } from '@features/safeRetry';
+import { StatusRulesPanel } from '@features/statusRules';
 import type { MapView, NodeNames } from '@widgets/systemMap';
 import type { ComponentType } from 'react';
 
@@ -56,6 +57,13 @@ export const slideContent: Record<SlideId, SlideContent> = {
     layout: 'service',
     hint: stepHint,
     Panel: ConcurrentEditPanel,
+  },
+  'status-rules': {
+    title: 'A finished action stays finished',
+    lead: 'ActionFlow knows which status can follow which, and refuses the rest.',
+    layout: 'service',
+    hint: stepHint,
+    Panel: StatusRulesPanel,
   },
   'company-access': {
     title: 'One company cannot open another’s actions',

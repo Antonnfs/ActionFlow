@@ -3,6 +3,7 @@ export type SlideId
     | 'create-action'
     | 'safe-retry'
     | 'concurrent-edit'
+    | 'status-rules'
     | 'company-access';
 
 /** Plain language for everyone, technical for engineers. Same slide, same data. */
