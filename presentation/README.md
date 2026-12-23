@@ -19,6 +19,15 @@ Select the slide name at the bottom to open the list of slides.
 
 **New run** switches to a new empty workspace. All names and IDs are synthetic.
 
+## See the calls in the terminal
+
+```sh
+./scripts/present-watch.sh    # then open http://localhost:8083 instead of 8082
+```
+
+Prints every request and response in colour, with full bodies, so use made-up data
+only. `FULL=1` keeps long IDs. Stop it before `./scripts/present.sh down`.
+
 ## Development
 
 Needs Node 22.12+ (the image uses 24) and a running API (`make up`).
@@ -28,6 +37,18 @@ npm ci
 npm run dev     # http://127.0.0.1:5173; forwards /demo to a running presentation
 npm run lint && npm run build
 ```
+
+## Click-through test
+
+```sh
+npm ci && npx playwright install chromium    # once, in presentation/
+./scripts/present-e2e.sh                     # from the repository root
+```
+
+It clicks through every slide in Chromium against a separate Compose project
+(`actionflow-present-e2e`, own ports and volume, always removed afterwards), so it
+can run while a normal presentation is open. Animations
+run at normal speed, so expect a minute or two.
 
 ## Structure
 

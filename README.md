@@ -434,6 +434,8 @@ scripts/demo.sh       demo walkthrough
 scripts/swagger-demo-data.sh  seeds demo data and writes the Swagger UI demo sheet
 docs/swagger-ui/      nginx config for the Swagger UI demo proxy (`make docs`)
 scripts/present.sh    starts the live presentation
+scripts/present-watch.sh  shows every demo call in the terminal (demo only)
+scripts/present-e2e.sh  click-through test of the presentation (isolated Compose project)
 presentation/         live presentation for demos (React, Vite; not part of the service)
 scripts/e2e.sh        e2e runner (isolated Compose project, always torn down)
 ```
