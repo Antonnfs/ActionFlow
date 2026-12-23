@@ -9,6 +9,16 @@ code. Local demos only: it uses the insecure `X-Workspace-ID` header.
 ./scripts/present.sh down    # stops everything, keeps the data
 ```
 
+| Key | Action |
+|---|---|
+| `→` / `Space`, `←` | Next, previous slide |
+| `T` | Plain or technical view |
+| `F` | Full screen |
+
+Select the slide name at the bottom to open the list of slides.
+
+**New run** switches to a new empty workspace. All names and IDs are synthetic.
+
 ## Development
 
 Needs Node 22.12+ (the image uses 24) and a running API (`make up`).

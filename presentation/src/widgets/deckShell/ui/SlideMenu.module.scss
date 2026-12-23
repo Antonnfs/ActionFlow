@@ -1,0 +1,55 @@
+.menu {
+  position: relative;
+  margin-right: auto;
+}
+
+.toggle {
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-s);
+  font: 600 17px var(--font-body);
+  color: var(--color-text);
+  background: none;
+  cursor: pointer;
+
+  &:hover,
+  &[aria-expanded='true'] {
+    background: var(--color-raised);
+  }
+}
+
+.list {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 0;
+  z-index: 1;
+  width: 380px;
+  margin: 0;
+  padding: 10px 10px 10px 52px;
+  border: 2px solid var(--color-line-strong);
+  border-radius: var(--radius-m);
+  font-size: 18px;
+  color: var(--color-text-soft);
+  background: var(--color-raised);
+
+  button {
+    width: 100%;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--radius-s);
+    font: 500 18px var(--font-body);
+    color: var(--color-text);
+    text-align: left;
+    background: none;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--color-existing);
+    }
+
+    &[aria-current] {
+      font-weight: 700;
+      color: var(--color-signal);
+    }
+  }
+}

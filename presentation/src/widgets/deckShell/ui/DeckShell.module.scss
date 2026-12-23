@@ -1,0 +1,57 @@
+.viewport {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}
+
+.stage {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 1600px;
+  height: 900px;
+}
+
+.dock {
+  position: absolute;
+  right: 40px;
+  bottom: 14px;
+  left: 40px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 17px;
+
+  button {
+    min-height: 42px;
+    font-size: 17px;
+  }
+}
+
+.readiness {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-right: 24px;
+  color: var(--color-text-soft);
+
+  &::before {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--color-line-strong);
+    content: '';
+  }
+}
+
+.ready::before {
+  background: var(--color-ok);
+}
+
+.unavailable {
+  color: var(--color-fail);
+
+  &::before {
+    background: var(--color-fail);
+  }
+}

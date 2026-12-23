@@ -1,0 +1,77 @@
+.header {
+  position: absolute;
+  top: 44px;
+  right: 40px;
+  left: 40px;
+
+  h1 {
+    font: 700 60px/1.1 var(--font-heading);
+    letter-spacing: -.005em;
+  }
+
+  p {
+    margin-top: 12px;
+    font-size: 24px;
+    color: var(--color-text-soft);
+  }
+}
+
+.legend {
+  position: absolute;
+  top: 246px;
+  left: 40px;
+  flex-wrap: wrap;
+  width: 460px;
+  row-gap: 8px !important;
+}
+
+.panel-cover {
+  position: absolute;
+  top: 262px;
+  left: 40px;
+  width: 640px;
+}
+
+.panel-full {
+  position: absolute;
+  top: 220px;
+  right: 40px;
+  left: 40px;
+}
+
+.panel-steps {
+  position: absolute;
+  top: 682px;
+  right: 40px;
+  left: 40px;
+}
+
+.panel-service {
+  position: absolute;
+  top: 212px;
+  left: 40px;
+  width: 460px;
+  height: 610px;
+}
+
+.caption {
+  position: absolute;
+}
+
+.caption-overview {
+  top: 700px;
+  right: 40px;
+  left: 40px;
+}
+
+.caption-service {
+  top: 762px;
+  right: 40px;
+  left: 607px;
+}
+
+.caption-steps {
+  top: 762px;
+  right: 40px;
+  left: 40px;
+}

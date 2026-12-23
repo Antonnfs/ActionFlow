@@ -1,5 +1,15 @@
+import { DeckShell } from '@widgets/deckShell';
+
+import cls from './PresentationPage.module.scss';
+
+const ignoreNewRun = () => undefined;
+
 export const PresentationPage = () => (
-  <main>
-    <h1>ActionFlow</h1>
-  </main>
+  <DeckShell onNewRun={ignoreNewRun}>
+    <main>
+      <header className={cls.header}>
+        <h1>ActionFlow keeps what a meeting agreed</h1>
+      </header>
+    </main>
+  </DeckShell>
 );
