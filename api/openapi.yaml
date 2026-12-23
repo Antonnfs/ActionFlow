@@ -79,7 +79,8 @@ paths:
       summary: List tasks
       description: |
         Ordered by `created_at DESC, id DESC`. Unknown or repeated query
-        parameters are rejected with 400.
+        parameters are rejected with 400, as is a query string that cannot be
+        parsed (for example `;` instead of `&` between parameters).
 
         **Pagination.** Two modes share one response shape:
         - *Offset mode* (`offset`, default 0): can skip or repeat items when
