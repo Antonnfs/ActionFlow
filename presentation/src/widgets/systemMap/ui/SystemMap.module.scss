@@ -1,0 +1,211 @@
+.map {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.camera {
+  transform-origin: 0 0;
+  transition: transform var(--transition-camera);
+}
+
+.overview {
+  transform: translate(0, 0) scale(1);
+}
+
+.service {
+  transform: translate(-104px, -81px) scale(1.27);
+}
+
+.cover {
+  transform: translate(-40px, -172px) scale(1.5);
+}
+
+.map {
+  transition: opacity 400ms ease;
+}
+
+.picture {
+  pointer-events: none;
+}
+
+.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.frame {
+  fill: var(--color-raised);
+  stroke: var(--color-line);
+  stroke-width: 1.5;
+}
+
+.frame-name {
+  font: 700 27px var(--font-heading);
+  fill: var(--color-text);
+}
+
+.link {
+  fill: none;
+  stroke: var(--color-line-strong);
+  stroke-width: 3;
+  transition: opacity 400ms ease;
+}
+
+.planned-link {
+  stroke-dasharray: 7 8;
+}
+
+.node {
+  cursor: pointer;
+  outline: none;
+  transition: opacity 400ms ease;
+
+  &.hidden {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  &:focus-visible .tile {
+    stroke: var(--color-signal);
+    stroke-width: 5;
+  }
+}
+
+.tile {
+  stroke-width: 2;
+  transition: fill var(--transition-fast), stroke var(--transition-fast);
+}
+
+.icon {
+  fill: none;
+  stroke: var(--color-ink);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.name {
+  font: 700 19px var(--font-body);
+  fill: var(--color-ink);
+}
+
+.note {
+  font: 500 15px var(--font-body);
+  fill: var(--color-ink-soft);
+}
+
+.code {
+  font: 500 12.5px var(--font-code);
+}
+
+.built .tile {
+  fill: var(--color-paper);
+  stroke: var(--color-paper);
+}
+
+.existing,
+.planned {
+  .icon {
+    stroke: var(--color-text);
+  }
+
+  .name {
+    fill: var(--color-text);
+  }
+
+  .note {
+    fill: var(--color-text-soft);
+  }
+}
+
+.existing .tile {
+  fill: var(--color-existing);
+  stroke: var(--color-line-strong);
+}
+
+.planned .tile {
+  fill: var(--color-stage);
+  stroke: var(--color-line-strong);
+  stroke-dasharray: 7 6;
+}
+
+.node:hover .tile {
+  stroke: var(--color-signal);
+}
+
+.focused .tile {
+  stroke: var(--color-signal);
+  stroke-width: 4;
+}
+
+// Tones win over the resting colours: they carry the real result.
+.tone-signal {
+  --tone: var(--color-signal);
+}
+
+.tone-ok {
+  --tone: var(--color-ok);
+}
+
+.tone-warn {
+  --tone: var(--color-warn);
+}
+
+.tone-fail {
+  --tone: var(--color-fail);
+}
+
+.node:is(.tone-signal, .tone-ok, .tone-warn, .tone-fail) .tile {
+  fill: var(--tone);
+  stroke: var(--tone);
+}
+
+.node.focused:is(.tone-signal, .tone-ok, .tone-warn, .tone-fail) .tile {
+  stroke: var(--color-paper);
+}
+
+.node:is(.tone-signal, .tone-ok, .tone-warn, .tone-fail) {
+  .icon {
+    stroke: var(--color-ink);
+  }
+
+  .name {
+    fill: var(--color-ink);
+  }
+
+  .note {
+    fill: var(--color-ink-soft);
+  }
+}
+
+.trail {
+  fill: none;
+  stroke: var(--tone);
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+
+.dot {
+  fill: var(--tone);
+  stroke: var(--color-stage);
+  stroke-width: 3;
+}
+
+.dot-label {
+  font: 700 14px var(--font-body);
+  fill: var(--color-ink);
+}
+
+.cross {
+  stroke-width: 2.6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .camera,
+  .node,
+  .link {
+    transition: none;
+  }
+}
