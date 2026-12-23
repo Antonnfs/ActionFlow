@@ -2,6 +2,7 @@ import type { SlideId } from '../types/deck.types';
 
 export const slides: { id: SlideId; name: string }[] = [
   { id: 'cover', name: 'Title' },
+  { id: 'after-the-meeting', name: 'After the meeting' },
   { id: 'system-map', name: 'Where ActionFlow fits' },
   { id: 'create-action', name: 'AI creates an action' },
   { id: 'safe-retry', name: 'The connection drops' },

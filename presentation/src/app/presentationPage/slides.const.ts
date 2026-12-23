@@ -4,6 +4,7 @@ import { CompanyAccessPanel } from '@features/companyAccess';
 import { ConcurrentEditPanel } from '@features/concurrentEdit';
 import { CoverIntro } from '@features/coverIntro';
 import { CreateActionPanel } from '@features/createAction';
+import { MeetingStory } from '@features/meetingStory';
 import { SafeRetryPanel } from '@features/safeRetry';
 import { StatusRulesPanel } from '@features/statusRules';
 import type { MapView, NodeNames } from '@widgets/systemMap';
@@ -34,6 +35,12 @@ const stepHint = 'Each step is explained here. Afterwards, select a step to read
 
 export const slideContent: Record<SlideId, SlideContent> = {
   'cover': { layout: 'cover', Panel: CoverIntro },
+  'after-the-meeting': {
+    title: 'After the meeting, agreements can get lost',
+    lead: 'An example meeting, before and after ActionFlow.',
+    layout: 'full',
+    Panel: MeetingStory,
+  },
   'system-map': {
     title: 'ActionFlow keeps what a meeting agreed',
     lead: 'A separate service that stores and tracks agreed actions, next to the product you already have.',

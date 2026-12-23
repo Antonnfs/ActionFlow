@@ -1,5 +1,6 @@
 export type SlideId
   = | 'cover'
+    | 'after-the-meeting'
     | 'system-map'
     | 'create-action'
     | 'safe-retry'
