@@ -1,0 +1,64 @@
+.view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.tab {
+  padding: 8px 16px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  font: 600 18px var(--font-body);
+  color: var(--color-text-soft);
+  background: none;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--color-text);
+  }
+}
+
+.active {
+  color: var(--color-text);
+  border-color: var(--color-signal);
+}
+
+.code {
+  flex: 1;
+  min-height: 0;
+  padding: 16px;
+  overflow: auto;
+  border-radius: 0 0 var(--radius-s) var(--radius-s);
+  font: 14.5px/1.5 var(--font-code);
+  color: var(--color-text);
+  white-space: pre-wrap;
+  background: var(--color-raised);
+  overflow-wrap: anywhere;
+}
+
+.calls {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.call {
+  padding: 6px 14px;
+  border: 2px solid var(--color-line);
+  border-radius: var(--radius-s);
+  font: 600 16px var(--font-body);
+  color: var(--color-text-soft);
+  background: none;
+  cursor: pointer;
+
+  &[aria-pressed='true'] {
+    border-color: var(--color-signal);
+    color: var(--color-text);
+  }
+}
