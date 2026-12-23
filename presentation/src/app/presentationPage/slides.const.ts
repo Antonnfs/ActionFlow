@@ -1,4 +1,5 @@
 import type { SlideId } from '@entities/deck';
+import { ChangeHistoryPanel } from '@features/changeHistory';
 import { CompanyAccessPanel } from '@features/companyAccess';
 import { ConcurrentEditPanel } from '@features/concurrentEdit';
 import { CreateActionPanel } from '@features/createAction';
@@ -72,5 +73,12 @@ export const slideContent: Record<SlideId, SlideContent> = {
     hint: stepHint,
     Panel: CompanyAccessPanel,
     nodeNames: { save: 'Find' },
+  },
+  'change-history': {
+    title: 'Every change leaves a trace',
+    lead: 'What happened to an action, and how the service is doing.',
+    layout: 'service',
+    hint: stepHint,
+    Panel: ChangeHistoryPanel,
   },
 };
