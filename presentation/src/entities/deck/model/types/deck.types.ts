@@ -1,5 +1,6 @@
 export type SlideId
-  = | 'system-map'
+  = | 'cover'
+    | 'system-map'
     | 'create-action'
     | 'safe-retry'
     | 'concurrent-edit'

@@ -1,0 +1,18 @@
+.cover {
+  h1 {
+    font: 700 148px/1 var(--font-heading);
+    letter-spacing: -.01em;
+  }
+
+  p {
+    margin-top: 28px;
+    font-size: 32px;
+    line-height: 1.35;
+  }
+
+  .hint {
+    margin-top: 56px;
+    font-size: 22px;
+    color: var(--color-text-soft);
+  }
+}

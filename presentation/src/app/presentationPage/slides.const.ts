@@ -2,6 +2,7 @@ import type { SlideId } from '@entities/deck';
 import { ChangeHistoryPanel } from '@features/changeHistory';
 import { CompanyAccessPanel } from '@features/companyAccess';
 import { ConcurrentEditPanel } from '@features/concurrentEdit';
+import { CoverIntro } from '@features/coverIntro';
 import { CreateActionPanel } from '@features/createAction';
 import { SafeRetryPanel } from '@features/safeRetry';
 import { StatusRulesPanel } from '@features/statusRules';
@@ -32,6 +33,7 @@ interface SlideContent {
 const stepHint = 'Each step is explained here. Afterwards, select a step to read it again.';
 
 export const slideContent: Record<SlideId, SlideContent> = {
+  'cover': { layout: 'cover', Panel: CoverIntro },
   'system-map': {
     title: 'ActionFlow keeps what a meeting agreed',
     lead: 'A separate service that stores and tracks agreed actions, next to the product you already have.',
