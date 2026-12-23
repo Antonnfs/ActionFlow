@@ -52,6 +52,7 @@ func TestErrorContract(t *testing.T) {
 		{"empty PATCH", req{Method: "PATCH", URL: api(taskPath), Workspace: ws, Body: `{}`, Headers: []string{"If-Match", `"1"`}}, 422, "validation-error", taskPath, ""},
 		{"unknown query parameter", req{Method: "GET", URL: api("/v1/tasks?colour=red"), Workspace: ws}, 400, "bad-request", "/v1/tasks", ""},
 		{"limit out of range", req{Method: "GET", URL: api("/v1/tasks?limit=101"), Workspace: ws}, 400, "bad-request", "/v1/tasks", ""},
+		{"semicolon as query separator", req{Method: "GET", URL: api("/v1/tasks?status=completed;limit=1"), Workspace: ws}, 400, "bad-request", "/v1/tasks", ""},
 		{"malformed cursor", req{Method: "GET", URL: api("/v1/tasks?cursor=not-a-cursor"), Workspace: ws}, 400, "bad-request", "/v1/tasks", ""},
 		{"405 on collection", req{Method: "DELETE", URL: api("/v1/tasks"), Workspace: ws}, 405, "method-not-allowed", "/v1/tasks", "GET, HEAD, POST"},
 		{"405 on item", req{Method: "PUT", URL: api(taskPath), Workspace: ws, Body: `{"title":"x"}`}, 405, "method-not-allowed", taskPath, "GET, HEAD, PATCH, DELETE"},

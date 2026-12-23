@@ -384,6 +384,8 @@ func TestListQueryValidation(t *testing.T) {
 		"limit=0", "limit=101", "limit=x", "offset=-1", "offset=10001", "status=done", "priority=p0",
 		"meeting_id=1", "assignee_id=x", "sort=title", "status=pending&status=completed",
 		"meeting_id=" + nilUUID, "assignee_id=" + nilUUID,
+		// Unreadable parts must not be dropped silently: the list would look filtered.
+		"status=completed;limit=1", "limit=1;", "status=pending&limit=1;offset=0", "status=%zz", "%zz=1",
 	} {
 		t.Run(q, func(t *testing.T) {
 			rec := do(t, h, req{method: "GET", path: "/v1/tasks?" + q})

@@ -283,7 +283,14 @@ var listParams = map[string]bool{
 }
 
 func (a *API) listTasks(w http.ResponseWriter, r *http.Request) {
-	f, prob := parseListQuery(r.URL.Query())
+	// Not r.URL.Query(): it silently drops parts it cannot parse, such as
+	// "status=completed;limit=1", and the caller would get an unfiltered list.
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeProblem(w, r, badRequest("query string is malformed; separate parameters with & and percent-encode special characters"))
+		return
+	}
+	f, prob := parseListQuery(query)
 	if prob != nil {
 		writeProblem(w, r, prob)
 		return

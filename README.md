@@ -202,7 +202,8 @@ Errors are `application/problem+json` (RFC 9457) with `type`, `title`, `status`,
     exposed beyond the trusted monolith. `cursor` + `offset`, a cursor used with
     different filters, or a malformed, oversized (> 512 bytes), wrong-version or
     tampered cursor → 400. `limit` may change between pages.
-  - Unknown or repeated query parameters → 400; `limit` 1–100, `offset` 0–10000. The
+  - Unknown or repeated query parameters → 400, and so is a query string that cannot be
+    parsed (e.g. `;` as separator); `limit` 1–100, `offset` 0–10000. The
     bounds are domain constants (`task.DefaultListLimit`, `MaxListLimit`,
     `MaxListOffset`) enforced by the service as well as the HTTP layer, which also
     rejects an offset combined with a cursor position.
