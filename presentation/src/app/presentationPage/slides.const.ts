@@ -1,4 +1,7 @@
 import type { SlideId } from '@entities/deck';
+import { CompanyAccessPanel } from '@features/companyAccess';
+import { CreateActionPanel } from '@features/createAction';
+import { SafeRetryPanel } from '@features/safeRetry';
 import type { MapView, NodeNames } from '@widgets/systemMap';
 import type { ComponentType } from 'react';
 
@@ -23,11 +26,35 @@ interface SlideContent {
   nodeNames?: NodeNames;
 }
 
+const stepHint = 'Each step is explained here. Afterwards, select a step to read it again.';
+
 export const slideContent: Record<SlideId, SlideContent> = {
   'system-map': {
     title: 'ActionFlow keeps what a meeting agreed',
     lead: 'A separate service that stores and tracks agreed actions, next to the product you already have.',
     layout: 'overview',
     hint: 'Select any part to see what it does.',
+  },
+  'create-action': {
+    title: 'An agreed action becomes a saved one',
+    lead: 'Pick an action, send it, and follow it through the real service.',
+    layout: 'service',
+    hint: stepHint,
+    Panel: CreateActionPanel,
+  },
+  'safe-retry': {
+    title: 'Sending twice still saves once',
+    lead: 'The connection drops before the answer arrives, so the sender has to try again.',
+    layout: 'service',
+    hint: stepHint,
+    Panel: SafeRetryPanel,
+  },
+  'company-access': {
+    title: 'One company cannot open another’s actions',
+    lead: 'Every search is limited to the company that is asking. Checking who is asking comes with real login, later.',
+    layout: 'service',
+    hint: stepHint,
+    Panel: CompanyAccessPanel,
+    nodeNames: { save: 'Find' },
   },
 };

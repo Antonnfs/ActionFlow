@@ -1,4 +1,8 @@
-export type SlideId = 'system-map';
+export type SlideId
+  = | 'system-map'
+    | 'create-action'
+    | 'safe-retry'
+    | 'company-access';
 
 /** Plain language for everyone, technical for engineers. Same slide, same data. */
 export type ReadingLevel = 'plain' | 'technical';
