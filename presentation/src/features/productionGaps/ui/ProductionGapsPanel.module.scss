@@ -1,0 +1,27 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.gap {
+  min-height: 92px;
+  padding: 0 24px;
+  border: 2px solid var(--color-line-strong);
+  border-radius: var(--radius-s);
+  font: 700 23px/1.25 var(--font-body);
+  color: var(--color-text);
+  text-align: left;
+  background: none;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--color-raised);
+  }
+
+  &[aria-pressed='true'] {
+    border-color: var(--color-warn);
+    color: var(--color-ink);
+    background: var(--color-warn);
+  }
+}

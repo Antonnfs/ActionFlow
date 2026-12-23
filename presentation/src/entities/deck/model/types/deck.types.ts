@@ -7,7 +7,8 @@ export type SlideId
     | 'concurrent-edit'
     | 'status-rules'
     | 'company-access'
-    | 'change-history';
+    | 'change-history'
+    | 'production-gaps';
 
 /** Plain language for everyone, technical for engineers. Same slide, same data. */
 export type ReadingLevel = 'plain' | 'technical';

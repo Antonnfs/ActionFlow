@@ -5,6 +5,7 @@ import { ConcurrentEditPanel } from '@features/concurrentEdit';
 import { CoverIntro } from '@features/coverIntro';
 import { CreateActionPanel } from '@features/createAction';
 import { MeetingStory } from '@features/meetingStory';
+import { ProductionGapsPanel } from '@features/productionGaps';
 import { SafeRetryPanel } from '@features/safeRetry';
 import { StatusRulesPanel } from '@features/statusRules';
 import type { MapView, NodeNames } from '@widgets/systemMap';
@@ -89,5 +90,12 @@ export const slideContent: Record<SlideId, SlideContent> = {
     layout: 'service',
     hint: stepHint,
     Panel: ChangeHistoryPanel,
+  },
+  'production-gaps': {
+    title: 'What is still missing for real use',
+    lead: 'This is a working prototype. These five points come before real customers and real data.',
+    layout: 'service',
+    hint: 'Select a point to see where it belongs.',
+    Panel: ProductionGapsPanel,
   },
 };
