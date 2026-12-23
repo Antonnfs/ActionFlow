@@ -19,6 +19,15 @@ Select the slide name at the bottom to open the list of slides.
 
 **New run** switches to a new empty workspace. All names and IDs are synthetic.
 
+## See the calls in the terminal
+
+```sh
+./scripts/present-watch.sh    # then open http://localhost:8083 instead of 8082
+```
+
+Prints every request and response in colour, with full bodies, so use made-up data
+only. `FULL=1` keeps long IDs. Stop it before `./scripts/present.sh down`.
+
 ## Development
 
 Needs Node 22.12+ (the image uses 24) and a running API (`make up`).
