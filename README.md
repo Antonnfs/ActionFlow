@@ -334,6 +334,11 @@ An animated system map that calls the real API, with a plain and a technical vie
 Compose service (profile `present`, host port `PRESENT_PORT`, default 8082, on
 127.0.0.1). Local demos only.
 
+The same profile starts `demo-events`, a small demo tool that shows recorded outbox
+events. It uses the database role `demo_reader`, which can only read `outbox_events`
+(password: `DEMO_READER_PASSWORD`, a local-only default). It is not in the service
+image and `make up` does not start it.
+
 ## Tests
 
 ```sh
@@ -413,6 +418,8 @@ afterwards).
 
 ```
 cmd/api/              composition root: `actionflow serve|migrate|retention`
+cmd/demo-events/      demo only: serves outbox events to the presentation (own image)
+internal/demoevents/  demo only: read-only store and handler of demo-events
 internal/task/        domain model, lifecycle, validation, use cases, Store port (no HTTP/SQL)
 internal/httpapi/     handlers, DTOs, strict decoding, problem+json, identity, middleware
 internal/postgres/    pgx stores (tasks + outbox in one transaction; batched retention purge), migration runner

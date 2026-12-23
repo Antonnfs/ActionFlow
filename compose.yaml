@@ -1,7 +1,7 @@
 # Local development stack. Credentials are local-only defaults, not secrets.
 # Override via shell environment or a .env file: POSTGRES_USER, POSTGRES_PASSWORD,
 # POSTGRES_DB, DB_PORT (host, default 5433), API_PORT (host, default 8080),
-# METRICS_PORT (host, default 9090), SWAGGER_PORT (host, default 8081), PRESENT_PORT (host, default 8082), DEV_AUTH, IDEMPOTENCY_RETENTION,
+# METRICS_PORT (host, default 9090), SWAGGER_PORT (host, default 8081), PRESENT_PORT (host, default 8082), DEMO_READER_PASSWORD, DEV_AUTH, IDEMPOTENCY_RETENTION,
 # OUTBOX_RETENTION, RETENTION_INTERVAL.
 name: actionflow
 
@@ -90,11 +90,46 @@ services:
     depends_on:
       api:
         condition: service_started
+      demo-events:
+        condition: service_started
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
       interval: 2s
       timeout: 3s
       retries: 15
+
+  # Creates the read-only role of demo-events; no access beyond outbox_events.
+  demo-reader-role:
+    image: postgres:18.7-alpine
+    profiles: [present]
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER:-actionflow}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-actionflow}
+      PGDATABASE: ${POSTGRES_DB:-actionflow}
+      DEMO_READER_PASSWORD: ${DEMO_READER_PASSWORD:-demo_reader}
+    entrypoint: ["sh", "-c", "exec psql -q -v ON_ERROR_STOP=1 -v password=\"$${DEMO_READER_PASSWORD}\" -f /demo-reader.sql"]
+    volumes:
+      - ./presentation/db/demo-reader.sql:/demo-reader.sql:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  # Demo only: lets the presentation read outbox events. Not part of the
+  # service, no host port; reached through the presentation's proxy.
+  demo-events:
+    build:
+      context: .
+      dockerfile: cmd/demo-events/Dockerfile
+    profiles: [present]
+    environment:
+      DATABASE_URL: postgres://demo_reader:${DEMO_READER_PASSWORD:-demo_reader}@db:5432/${POSTGRES_DB:-actionflow}?sslmode=disable
+      HTTP_ADDR: ":8080"
+    depends_on:
+      demo-reader-role:
+        condition: service_completed_successfully
+    restart: unless-stopped
 
 volumes:
   pgdata:

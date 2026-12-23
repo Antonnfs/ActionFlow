@@ -14,6 +14,8 @@ server {
   # down and finds it again after a restart.
   resolver 127.0.0.11 valid=5s;
   set $api http://api:8080;
+  set $demo_events http://demo-events:8080;
+  set $metrics http://api:9090/metrics;
 
   add_header Content-Security-Policy "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" always;
   add_header X-Content-Type-Options "nosniff" always;
@@ -25,6 +27,18 @@ server {
 
   location /v1/ {
     proxy_pass $api;
+    proxy_connect_timeout 2s;
+  }
+
+  # Demo only: outbox events through a read-only service, and the service's
+  # Prometheus numbers. Both are private in a real deployment.
+  location = /demo/events {
+    proxy_pass $demo_events;
+    proxy_connect_timeout 2s;
+  }
+
+  location = /demo/metrics {
+    proxy_pass $metrics;
     proxy_connect_timeout 2s;
   }
 
