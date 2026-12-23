@@ -1,5 +1,6 @@
 import type { SlideId } from '@entities/deck';
 import { CompanyAccessPanel } from '@features/companyAccess';
+import { ConcurrentEditPanel } from '@features/concurrentEdit';
 import { CreateActionPanel } from '@features/createAction';
 import { SafeRetryPanel } from '@features/safeRetry';
 import type { MapView, NodeNames } from '@widgets/systemMap';
@@ -48,6 +49,13 @@ export const slideContent: Record<SlideId, SlideContent> = {
     layout: 'service',
     hint: stepHint,
     Panel: SafeRetryPanel,
+  },
+  'concurrent-edit': {
+    title: 'Two people edit, nobody loses work',
+    lead: 'Both opened the same version and save at the same moment.',
+    layout: 'service',
+    hint: stepHint,
+    Panel: ConcurrentEditPanel,
   },
   'company-access': {
     title: 'One company cannot open another’s actions',
