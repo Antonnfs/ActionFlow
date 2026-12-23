@@ -13,4 +13,5 @@ export const slides: { id: SlideId; name: string }[] = [
   { id: 'production-gaps', name: 'Not ready for production yet' },
   { id: 'next-steps', name: 'Next steps' },
   { id: 'decisions', name: 'Decisions' },
+  { id: 'free-explore', name: 'Try any request' },
 ];

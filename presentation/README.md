@@ -29,6 +29,21 @@ npm run dev     # http://127.0.0.1:5173; forwards /demo to a running presentatio
 npm run lint && npm run build
 ```
 
+## Structure
+
+Company web layers: `core → app → widgets → features → entities → shared`,
+enforced by ESLint.
+
+- `entities/journey`: what the map is playing. A leg is one hop of a packet.
+- `widgets/systemMap`: the map, its texts and the packet animation.
+- `features/*`: one live scenario each: `createAction`, `safeRetry`,
+  `concurrentEdit`, `statusRules`, `companyAccess`, `changeHistory`, `freeExplore`.
+  The rest are story slides without requests: `coverIntro`, `meetingStory`,
+  `productionGaps`, `nextSteps`, `decisions`.
+- `entities/task/lib/utils`: `findFailedStop` and `getTaskSql` turn a real status
+  code into a path and its SQL. They mirror the Go code and are not a trace, so
+  update them when the service changes.
+
 ## Demo-only parts
 
 - `demo-events` (`cmd/demo-events`, `internal/demoevents`): returns the outbox
