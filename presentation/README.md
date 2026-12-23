@@ -29,6 +29,20 @@ npm run dev     # http://127.0.0.1:5173; forwards /demo to a running presentatio
 npm run lint && npm run build
 ```
 
+## Demo-only parts
+
+- `demo-events` (`cmd/demo-events`, `internal/demoevents`): returns the outbox
+  events of one task. It connects as `demo_reader`, a role that can only read
+  `outbox_events` (`db/demo-reader.sql`), and has no host port. The service image
+  does not contain it.
+- `/demo/metrics`: the proxy forwards the service's Prometheus page. Both routes
+  are unauthenticated, so never expose this proxy.
+
+Staged: the lost answer on the Retry slide (the request itself is real).
+
+To add a slide: `entities/deck` (id and name), `app/presentationPage` (content),
+and a feature with a `ScenarioPanel` if it calls the API.
+
 ## Differences from the company template
 
 - No token interceptor, 401 redirect or shared `errorHandler`: error responses

@@ -8,7 +8,9 @@ const layers = ['core', 'app', 'widgets', 'features', 'entities', 'shared'];
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'DEV_');
   const target = env.DEV_API_TARGET || 'http://localhost:8080';
-  const proxy = { '/v1': target, '/health': target };
+  // Events and metrics have no local port of their own; the running presentation forwards them.
+  const demoTarget = env.DEV_DEMO_TARGET || 'http://localhost:8082';
+  const proxy = { '/v1': target, '/health': target, '/demo': demoTarget };
 
   return {
     plugins: [react()],
